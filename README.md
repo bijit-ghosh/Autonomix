@@ -1,0 +1,71 @@
+# Autonomix
+
+An economic control plane for self-sustaining agents. This first release is a **local simulation sandbox**: it demonstrates treasury accounting, constrained agent operation, and human-reviewed improvement proposals. It does not trade, custody funds, execute model-generated code, or claim autonomous profitability.
+
+## Documentation
+
+- [Architecture and trust boundaries](docs/ARCHITECTURE.md)
+- [Four product quadrants](docs/PRODUCT_QUADRANTS.md)
+- [How it works](docs/HOW_IT_WORKS.md)
+- [Repository structure](docs/REPOSITORY_STRUCTURE.md)
+- [API reference](docs/API.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Launch readiness](docs/LAUNCH_READINESS.md)
+- [Validation results](docs/VALIDATION.md)
+- [Contributing](CONTRIBUTING.md)
+
+## Run
+
+Requires Node.js 24+ and npm.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open http://localhost:3000. The development web server proxies API calls to port 3001.
+
+```sh
+npm test
+npm run build
+npm start
+```
+
+Production mode serves the built UI and API together on port 3000. This is a packaging mode, not a statement of production readiness. Do not expose this unauthenticated sandbox to untrusted users.
+
+## Configuration and validation
+
+`PORT` overrides the server port. `AUTONOMIX_DB_PATH` overrides the SQLite database path (default `data/autonomix.sqlite`). Back up that file with the application stopped; removing it resets the local simulation. Daily spending counters reset at midnight UTC.
+
+Browser checks use a separate temporary database and port 3100:
+
+```sh
+npx playwright install chromium
+npm run build
+npm run test:e2e
+```
+
+The runner uses `/usr/bin/chromium` when present, otherwise Playwright's installed Chromium. Set `CHROMIUM_PATH` to override it. GitHub Actions runs the unit/API suite, build, and browser checks on pushes and pull requests.
+
+## Product scope
+
+- Fleet overview and individual agent controls
+- Treasury and revenue/expense ledger, using integer cents
+- Budget, daily spending, and reserve controls
+- Deterministic simulated workloads
+- Approval-gated improvement proposals and activity history
+- Persistent local economic state
+
+The simulation is an inspectable foundation for integrating real revenue-producing workloads and external execution systems. It is not recursive self-improvement: approving a proposal changes only the bounded simulation behavior implemented by the engine.
+
+See [architecture](docs/ARCHITECTURE.md) and [launch readiness](docs/LAUNCH_READINESS.md) for the implementation and remaining production requirements.
+
+## License
+
+See [LICENSE](LICENSE).
+
+## Financial semantics
+
+Treasury is unallocated cash; agent balances are allocated cash. Moving money to an agent does not create revenue. Total liquid capital equals treasury plus agent balances, and reconciles to initial capital plus recorded revenue minus costs. The activity and ledger views are local operational records, not cryptographic attestations or a double-entry accounting system.
+
+The cap-based runway estimate divides capital above the reserve floor by the configured daily spending ceiling. It is not a forecast of profitability. Each simulation cycle uses deterministic demonstration outcomes; approved proposals apply a fixed 10% revenue uplift and do not rewrite code or grant external permissions.
