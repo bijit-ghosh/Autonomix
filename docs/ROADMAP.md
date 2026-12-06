@@ -12,3 +12,7 @@ This is a capability roadmap, not a delivery-date commitment.
 | 5 — Sustained autonomy | Long-horizon operation under defined limits and honest communication policy | Auditable survival results including failures, fees and recovery |
 
 Prioritize one verifiable economic loop before expanding the number of integrations. See [launch readiness](LAUNCH_READINESS.md) for the release gates and [product quadrants](PRODUCT_QUADRANTS.md) for ownership of each capability.
+
+## Refined implementation sequence
+
+See [capability plan](CAPABILITY_PLAN.md) for all ten requested subsystems, their dependencies and exact status. [Progressive autonomy](PROGRESSIVE_AUTONOMY.md) defines the permission transitions independently of behavior improvements.

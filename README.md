@@ -2,13 +2,27 @@
 
 An economic control plane for self-sustaining agents. This first release is a **local simulation sandbox**: it demonstrates treasury accounting, constrained agent operation, and human-reviewed improvement proposals. It does not trade, custody funds, execute model-generated code, or claim autonomous profitability.
 
+## Objective and progression
+
+Autonomix is being designed as a runtime and benchmark for economically accountable agents: deliver useful work, collect settled revenue, pay full operating costs, preserve reserves, and earn narrowly scoped permissions through measured evidence.
+
+The target loop is **observe → plan → quote → authorize/reserve → execute → verify/settle → reconcile → evaluate**. A separate improvement loop evaluates candidate versions before rollout. Permission promotion requires an external grant; an agent cannot promote itself.
+
+The intended tiers are **T0 simulation → T1 micro-budget → T2 live commerce → T3 bounded subagent delegation**. Each transition requires sufficient fresh evidence and authorization; deterioration restricts or freezes activity. The shipped console remains T0. A standalone tested evaluator now models eligibility, promotion, demotion and freeze, but is not wired to live execution.
+
 ## Documentation
 
+- [Overall objective and success criteria](docs/OBJECTIVE.md)
+- [Progressive autonomy and permission gates](docs/PROGRESSIVE_AUTONOMY.md)
+- [Economic operating mechanics](docs/ECONOMIC_MECHANICS.md)
+- [Benchmark and shock-testing design](docs/BENCHMARKS.md)
+- [Architecture decisions](docs/adr/README.md)
 - [Architecture and trust boundaries](docs/ARCHITECTURE.md)
 - [Four product quadrants](docs/PRODUCT_QUADRANTS.md)
 - [How it works](docs/HOW_IT_WORKS.md)
 - [Repository structure](docs/REPOSITORY_STRUCTURE.md)
 - [API reference](docs/API.md)
+- [Ten-capability implementation plan](docs/CAPABILITY_PLAN.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Launch readiness](docs/LAUNCH_READINESS.md)
 - [Validation results](docs/VALIDATION.md)

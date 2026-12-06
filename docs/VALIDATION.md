@@ -4,7 +4,7 @@ Validated the local MVP build on December 6, 2026 with Node.js 24.22.3.
 
 | Check | Result |
 | --- | --- |
-| `npm test` | 10 backend/domain/API tests passed |
+| `npm test` | 17 backend/domain/API and autonomy/replay tests passed |
 | `npm run build` | Vite production build passed |
 | `npm run test:e2e` | 5 Playwright tests passed against the final production bundle |
 | `npm audit --json` | No known dependency vulnerabilities reported |
@@ -16,3 +16,5 @@ Coverage includes capital reconciliation, atomic allocation rejection, nonnegati
 Browser checks use an isolated temporary SQLite database, so their mutations do not affect the preview workspace. GitHub Actions is configured but has not been run remotely. Source publication does not deploy a running service; this sandbox has not been publicly deployed.
 
 These checks establish sandbox behavior, not live financial correctness, independent security assurance, complete accessibility compliance, or real-world agent profitability. See [launch readiness](LAUNCH_READINESS.md).
+
+The architecture refinement adds tested domain extraction, clock/ID injection and a standalone tier evaluator. Live grants, external integrations, full runtime replay and adapter conformance suites remain unimplemented.
