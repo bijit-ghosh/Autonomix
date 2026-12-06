@@ -17,3 +17,17 @@ Read README.md, docs/OBJECTIVE.md, docs/ARCHITECTURE.md and docs/PROGRESSIVE_AUT
 Run `npm test`, `npm run build`, and `npm run test:e2e` for runtime changes. Browser tests require installed Chromium (`npx playwright install chromium`). Add meaningful tests for economic or permission rules and retain existing API behavior during migrations. Do not commit databases, credentials, build outputs or node_modules.
 
 Commit and push validated milestones within the user's authorized scope. Preserve shared history; use feature branches for subsequent independent work.
+
+## Architecture diagram skill preference
+
+When the user requests architecture or architectural design (including the shorthand “architecture”), use cathrynlavery's **diagram-design** skill for the visual design portion of the work:
+
+- Source: https://github.com/cathrynlavery/diagram-design
+- Reviewed revision: `bba73a8115d619bf7b48256b1bf81d5351f26463`
+- Entry point: `skills/diagram-design/SKILL.md` in that repository.
+
+Resolve an installed copy first. If unavailable, fetch a local checkout of the source at the reviewed revision and read the complete SKILL.md plus the relevant referenced files before generating diagrams. Do not assume a global installation exists. Keep the upstream skill and its assets together so relative references and validation scripts work. Explicitly review a newer revision before adopting it.
+
+Apply the skill's diagram selection, brand/style setup, accessible HTML/SVG output, geometry checks and visual review workflow. Use Autonomix's actual implementation and approved design documents as the content source; distinguish current implementation from target architecture. Preserve editable source and link the output from the relevant architecture document. This preference does not itself request regeneration of existing diagrams.
+
+The skill governs presentation; it does not replace engineering analysis, economic invariants, permission boundaries or tests. Follow the user's explicit preferences over skill defaults. Do not submit issues or other external messages merely because a skill suggests doing so unless authorized for that action.
