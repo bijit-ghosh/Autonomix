@@ -1,5 +1,7 @@
 # Runtime architecture
 
+[Visual guide: three compact diagrams](diagrams/README.md).
+
 Autonomix separates business decisions from provider integrations and from the authority to spend or act. Its target is an extensible runtime and benchmark for economically accountable agents; the currently shipped app is a local simulation. [The objective](OBJECTIVE.md) defines what self-sustaining means.
 
 ## Implementation status

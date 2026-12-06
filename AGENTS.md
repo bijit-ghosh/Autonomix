@@ -31,3 +31,5 @@ Resolve an installed copy first. If unavailable, fetch a local checkout of the s
 Apply the skill's diagram selection, brand/style setup, accessible HTML/SVG output, geometry checks and visual review workflow. Use Autonomix's actual implementation and approved design documents as the content source; distinguish current implementation from target architecture. Preserve editable source and link the output from the relevant architecture document. This preference does not itself request regeneration of existing diagrams.
 
 The skill governs presentation; it does not replace engineering analysis, economic invariants, permission boundaries or tests. Follow the user's explicit preferences over skill defaults. Do not submit issues or other external messages merely because a skill suggests doing so unless authorized for that action.
+
+Diagram style choice: the user selected diagram-design’s default light style on 2026-12-06. Reuse it for Autonomix diagrams unless the user requests another style; do not repeat first-time style onboarding.

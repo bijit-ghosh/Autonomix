@@ -10,6 +10,10 @@ The target loop is **observe → plan → quote → authorize/reserve → execut
 
 The intended tiers are **T0 simulation → T1 micro-budget → T2 live commerce → T3 bounded subagent delegation**. Each transition requires sufficient fresh evidence and authorization; deterioration restricts or freezes activity. The shipped console remains T0. A standalone tested evaluator now models eligibility, promotion, demotion and freeze, but is not wired to live execution.
 
+## Visual guide
+
+Start with [three architecture diagrams](docs/diagrams/README.md): runtime today, target economic cycle, and earned autonomy.
+
 ## Documentation
 
 - [Overall objective and success criteria](docs/OBJECTIVE.md)

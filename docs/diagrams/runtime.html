@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The runtime today</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1040px; width: 100%; min-width: 0; }
+    /* The SVG holds its readable width (min-width == the viewBox width, so the
+       type ramp is never silently scaled down). This wrapper lets a narrow
+       screen scroll the diagram instead of the whole page. */
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    /* Paper has no scrollbar, so the local scroller would clip instead of
+       scroll. Let the diagram scale down to the sheet: smaller but whole
+       beats sharp but cut off. Must come after the svg rule above - a media
+       query adds no specificity, so a later plain rule would win. */
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Diagram Design</p>
+    <h1>The runtime today</h1><p style="margin-bottom:16px;color:#4f5d75">Implemented: operator-triggered simulation with persistent state.</p>
+
+    <!-- Replace runtime with a unique slug for this diagram before export. -->
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="runtime-title runtime-desc">
+        <title id="runtime-title">The runtime today</title>
+        <desc id="runtime-desc">Implemented: operator-triggered simulation with persistent state.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+
+          <!-- OPTIONAL: dot-pattern background. Uncomment the <pattern> and the second <rect> below if you want the dotted paper look. -->
+          <!--
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+          -->
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <!-- <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/> -->
+
+        <path d="M256 112 L352 112" fill="none" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#arrow)" /><path d="M576 112 L672 112" fill="none" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#arrow)" /><path d="M784 144 L784 280" fill="none" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#arrow)" /><path d="M672 312 L576 312" fill="none" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#arrow)" /><rect x="32" y="80" width="224" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.5" /><text x="48" y="108" fill="#2d3142" font-family="Geist, sans-serif" font-size="16" font-weight="600">Operator console</text><text x="48" y="128" fill="#4f5d75" font-family="Geist Mono, monospace" font-size="11">src/App.jsx</text><rect x="352" y="80" width="224" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.5" /><text x="368" y="108" fill="#2d3142" font-family="Geist, sans-serif" font-size="16" font-weight="600">HTTP actions</text><text x="368" y="128" fill="#4f5d75" font-family="Geist Mono, monospace" font-size="11">server/app.js</text><rect x="672" y="80" width="224" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.5" /><text x="688" y="108" fill="#2d3142" font-family="Geist, sans-serif" font-size="16" font-weight="600">SQLite adapter</text><text x="688" y="128" fill="#4f5d75" font-family="Geist Mono, monospace" font-size="11">adapters/persistence/</text><rect x="672" y="280" width="224" height="64" rx="6" fill="#f5f5f5" stroke="#bf4520" stroke-width="1.5" /><text x="688" y="308" fill="#bf4520" font-family="Geist, sans-serif" font-size="16" font-weight="600">Economic rules</text><text x="688" y="328" fill="#4f5d75" font-family="Geist Mono, monospace" font-size="11">core/economy.js</text><rect x="352" y="280" width="224" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.5" /><text x="368" y="308" fill="#2d3142" font-family="Geist, sans-serif" font-size="16" font-weight="600">State snapshot</text><text x="368" y="328" fill="#4f5d75" font-family="Geist Mono, monospace" font-size="11">transactional SQLite</text><rect x="32" y="280" width="224" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.5" stroke-dasharray="5 4"/><text x="48" y="308" fill="#2d3142" font-family="Geist, sans-serif" font-size="16" font-weight="600">Tier evaluator</text><text x="48" y="328" fill="#4f5d75" font-family="Geist Mono, monospace" font-size="11">core/autonomy.js</text><text x="32" y="384" fill="#4f5d75" font-family="Geist, sans-serif" font-size="12">Standalone helper; not wired</text><text x="32" y="404" fill="#4f5d75" font-family="Geist, sans-serif" font-size="12">to runtime permissions.</text><text x="352" y="424" fill="#4f5d75" font-family="Geist, sans-serif" font-size="14">Adapter invokes domain rules, then commits the updated state.</text><path d="M32 532 H928" stroke="#bfc0c0"/><text x="32" y="560" fill="#4f5d75" font-family="Geist, sans-serif" font-size="13">Solid boxes: running sandbox · Dashed box: tested standalone helper · No live funds</text>
+
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
