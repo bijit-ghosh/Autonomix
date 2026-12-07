@@ -46,3 +46,22 @@ test('durable store survives recreation and rejected mutations leave no changes'
  const dir=mkdtempSync(join(tmpdir(),'autonomix-'));const path=join(dir,'state.sqlite');let store=createStore(path);
  try { store.dispatch('pause',{id:'agent-atlas'});const before=store.get();assert.throws(()=>store.dispatch('create',{name:'Fail',strategy:'Research',budget:-10,dailyLimit:1}));assert.deepEqual(store.get(),before);store.close();store=createStore(path);assert.deepEqual(store.get(),before); } finally {store.close();rmSync(dir,{recursive:true,force:true});}
 });
+test('downturn scenario drives agents into losses, auto-pauses and demotes them; resume requires the operator',()=>{
+ let s=seedState();
+ for(let i=0;i<3;i++) s=mutate(s,'simulate',{scenario:'downturn'});
+ for(const a of s.agents){assert.equal(a.status,'paused');assert.equal(a.autonomy,0);assert.ok(a.revenue-a.costs<a.revenue);}
+ assert.equal(s.events.filter(e=>e.message.includes('paused automatically')).length,3);
+ const frozen=s.ledger.length; s=mutate(s,'simulate',{scenario:'downturn'});assert.equal(s.ledger.length,frozen);
+ s=mutate(s,'resume',{id:'agent-atlas'});assert.equal(s.agents[0].status,'active');
+});
+test('downturn keeps capital reconciled and a profitable cycle resets the loss streak',()=>{
+ let s=seedState();const p=x=>present(x).summary;
+ s=mutate(s,'simulate',{scenario:'downturn'});s=mutate(s,'simulate',{scenario:'downturn'});
+ assert.equal(s.agents[0].lossStreak,2);assert.equal(p(s).totalBalance,s.treasury.initialBalance+p(s).netProfit);
+ s=mutate(s,'simulate');assert.equal(s.agents[0].lossStreak,0);assert.equal(s.agents[0].status,'active');
+});
+test('unknown scenarios are rejected atomically; omitted scenario behaves as before',()=>{
+ for(const scenario of ['chaos','',null,'__proto__','constructor']) assert.throws(()=>mutate(seedState(),'simulate',{scenario}),/Scenario must be one of/);
+ const a=mutate(seedState(),'simulate'),b=mutate(seedState(),'simulate',{scenario:'normal'});
+ assert.deepEqual(a.agents.map(x=>x.balance),b.agents.map(x=>x.balance));
+});

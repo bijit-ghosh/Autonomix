@@ -9,7 +9,7 @@ The API is unauthenticated and intended for a single-operator local sandbox. Mon
 | POST | `/api/agents` | `{name, strategy, budget, dailyLimit}` |
 | POST | `/api/agents/:id/pause` | Pause agent |
 | POST | `/api/agents/:id/resume` | Resume agent |
-| POST | `/api/simulate` | Attempt one cycle for each active agent |
+| POST | `/api/simulate` | Attempt one cycle for each active agent. Optional body `{"scenario":"normal"|"downturn"}`. `downturn` cuts revenue to 20% and doubles expenses; an agent with 3 consecutive loss-making cycles is paused automatically and its autonomy label drops by one (minimum 0). |
 | POST | `/api/proposals/:id/approve` | Apply bounded simulated improvement once |
 | POST | `/api/proposals/:id/reject` | Reject pending proposal |
 | POST | `/api/settings` | `{reserveFloor, dailySpendLimit}`; both required |
