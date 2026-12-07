@@ -22,6 +22,8 @@ Start with [three architecture diagrams](docs/diagrams/README.md): runtime today
 - [Benchmark and shock-testing design](docs/BENCHMARKS.md)
 - [Architecture decisions](docs/adr/README.md)
 - [Architecture and trust boundaries](docs/ARCHITECTURE.md)
+- [Architecture review and gap analysis](docs/ARCHITECTURE_REVIEW.md)
+- [Security policy](SECURITY.md) and [changelog](CHANGELOG.md)
 - [Four product quadrants](docs/PRODUCT_QUADRANTS.md)
 - [How it works](docs/HOW_IT_WORKS.md)
 - [Repository structure](docs/REPOSITORY_STRUCTURE.md)
@@ -53,7 +55,7 @@ Production mode serves the built UI and API together on port 3000. This is a pac
 
 ## Configuration and validation
 
-`PORT` overrides the server port. `AUTONOMIX_DB_PATH` overrides the SQLite database path (default `data/autonomix.sqlite`). Back up that file with the application stopped; removing it resets the local simulation. Daily spending counters reset at midnight UTC.
+`HOST` sets the bind address (default `127.0.0.1`; the sandbox has no authentication). `PORT` overrides the server port. `AUTONOMIX_DB_PATH` overrides the SQLite database path (default `data/autonomix.sqlite`). Back up that file with the application stopped; removing it resets the local simulation. Daily spending counters reset at midnight UTC.
 
 Browser checks use a separate temporary database and port 3100:
 

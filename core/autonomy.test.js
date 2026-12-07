@@ -49,3 +49,7 @@ test('economic state transitions replay with injected clock and ID streams', () 
   function run(){let count=0;const engine=createEconomy({now:()=> '2026-12-06T00:00:00.000Z',id:()=>String(++count)});return engine.mutate(engine.seedState(),'simulate');}
   assert.deepEqual(run(),run());
 });
+
+test('null and non-object input fail closed instead of throwing', () => {
+  for (const bad of [null, undefined, 0, 'x']) assert.equal(evaluateAutonomy(bad).decision, 'freeze');
+});

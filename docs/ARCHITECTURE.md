@@ -8,7 +8,7 @@ Autonomix separates business decisions from provider integrations and from the a
 
 | Layer | Present in this repository | Target, not yet implemented |
 | --- | --- | --- |
-| Console/API | React console, Express actions, simulated P&L and policy editing | Authenticated tenants, streaming telemetry, external emergency stop |
+| Console/API | React console, Express actions, simulated P&L and policy editing, in-process operator emergency stop | Authenticated tenants, streaming telemetry, out-of-band emergency stop |
 | Domain | Provider-independent simulation rules; standalone autonomy evaluator | Durable SSA scheduler, normalized double-entry journal, production policy grants |
 | Persistence | SQLite adapter, transactional JSON state snapshot | Immutable postings, outbox, migrations, tenant isolation and recovery |
 | Ports | Documented integration contracts | Production SDK adapters and shared executable conformance suites |
@@ -97,5 +97,7 @@ Context compaction may summarize narrative memory, but must preserve references 
 ## Extension rules
 
 A new adapter must implement a port and pass conformance checks for identity, quote bounds, cancellation, duplicate intent, unknown outcome and reconciliation. A new benchmark pack should supply manifests, shocks and scoring configuration without changing domain logic. These harnesses are planned; the current CI tests the shipped SQLite adapter and sandbox behaviors, plus the new core policy rules.
+
+See the [architecture review](ARCHITECTURE_REVIEW.md) for the gap analysis against comparable systems.
 
 Read [economic mechanics](ECONOMIC_MECHANICS.md), [progressive autonomy](PROGRESSIVE_AUTONOMY.md), [roadmap](ROADMAP.md), and [architecture decisions](adr/README.md) before implementing a live integration.

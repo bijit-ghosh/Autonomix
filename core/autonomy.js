@@ -2,7 +2,8 @@
  * `authorization.verified` must be supplied only by a trusted authorization service.
  * The application does not yet wire this evaluator to runtime execution.
  */
-export function evaluateAutonomy({ currentTier, nowMs, policy, evidence, authorization } = {}) {
+export function evaluateAutonomy(input) {
+  const { currentTier, nowMs, policy, evidence, authorization } = input ?? {};
   const freeze = reason => ({ decision: 'freeze', eligibleTier: 0, authorizedTier: 0, reasons: [reason] });
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   if (!Number.isInteger(currentTier) || currentTier < 0 || currentTier > 3 || !finite(nowMs)) return freeze('Invalid tier or evaluation clock.');

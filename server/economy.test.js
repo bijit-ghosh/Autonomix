@@ -65,3 +65,18 @@ test('unknown scenarios are rejected atomically; omitted scenario behaves as bef
  const a=mutate(seedState(),'simulate'),b=mutate(seedState(),'simulate',{scenario:'normal'});
  assert.deepEqual(a.agents.map(x=>x.balance),b.agents.map(x=>x.balance));
 });
+test('operator freeze halts simulation and allocation atomically and is reversible',()=>{
+ let s=mutate(seedState(),'freeze');assert.equal(present(s).summary.frozen,true);
+ const before=structuredClone(s);
+ assert.throws(()=>mutate(s,'simulate'),/freeze is active/);
+ assert.throws(()=>mutate(s,'create',{name:'Late',strategy:'Research',budget:10000,dailyLimit:1000}),/freeze is active/);
+ assert.throws(()=>mutate(s,'freeze'),/already frozen/);
+ assert.deepEqual(s,before);
+ s=mutate(s,'unfreeze');assert.equal(present(s).summary.frozen,false);
+ assert.throws(()=>mutate(s,'unfreeze'),/already running/);
+ s=mutate(s,'simulate');assert.ok(s.ledger.length>seedState().ledger.length);
+});
+test('snapshots persisted before the freeze flag existed load as running',()=>{
+ const legacy=seedState();delete legacy.frozen;assert.equal(present(legacy).summary.frozen,false);
+ assert.equal(present(mutate(legacy,'freeze')).summary.frozen,true);
+});

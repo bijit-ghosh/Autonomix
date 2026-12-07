@@ -7,6 +7,7 @@ Three compact views. HTML sources use the user-selected **default light** diagra
 | Runtime | [runtime.html](runtime.html) | Implemented sandbox; tier helper is standalone |
 | Economic cycle | [economic-cycle.html](economic-cycle.html) | Target execution protocol |
 | Autonomy | [autonomy.html](autonomy.html) | Target permissions; evaluator exists, live grant service does not |
+| Architecture status | [architecture-status.html](architecture-status.html) | What is built, partial or design only in each plane |
 
 ## 1. Runtime today
 

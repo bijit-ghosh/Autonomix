@@ -19,7 +19,7 @@ function seedState() {
     ['agent-nova', 'Nova', 'Content studio', 2_400_000, 428_000, 172_000, 96, 126],
     ['agent-sentinel', 'Sentinel', 'Code intelligence', 1_800_000, 196_000, 225_000, 99, 92],
   ];
-  const state = { mode: 'simulation', tick: 0, day: now().slice(0,10), treasury: { balance: 12_500_000, initialBalance: 19_900_000 }, settings: { reserveFloor: 5_000_000, dailySpendLimit: 120_000 }, agents: [], ledger: [], proposals: [], events: [] };
+  const state = { mode: 'simulation', frozen: false, tick: 0, day: now().slice(0,10), treasury: { balance: 12_500_000, initialBalance: 19_900_000 }, settings: { reserveFloor: 5_000_000, dailySpendLimit: 120_000 }, agents: [], ledger: [], proposals: [], events: [] };
   for (const [agentId,name,strategy,budget,revenue,costs,successRate,tasksCompleted] of seeds) {
     const agent = { id: agentId, name, strategy, budget, revenue, costs, balance: budget + revenue - costs, dailyLimit: 40_000, spentToday: 0, status: 'active', autonomy: 1, successRate, tasksCompleted, version: 1, lossStreak: 0 };
     state.agents.push(agent);
@@ -36,12 +36,13 @@ function rollDay(s) { const day = now().slice(0,10); if (s.day !== day) { s.day 
 function present(state) {
   const s = structuredClone(state); rollDay(s);
   const totalRevenue=s.agents.reduce((n,a)=>n+a.revenue,0), totalCosts=s.agents.reduce((n,a)=>n+a.costs,0);
-  s.summary = { totalBalance:totalBalance(s), totalRevenue, totalCosts, netProfit:totalRevenue-totalCosts, activeAgents:s.agents.filter(a=>a.status==='active').length,totalAgents:s.agents.length,runwayDays:Math.floor(Math.max(0,totalBalance(s)-s.settings.reserveFloor)/s.settings.dailySpendLimit) };
+  s.summary = { totalBalance:totalBalance(s), totalRevenue, totalCosts, netProfit:totalRevenue-totalCosts, frozen:Boolean(s.frozen),activeAgents:s.agents.filter(a=>a.status==='active').length,totalAgents:s.agents.length,runwayDays:Math.floor(Math.max(0,totalBalance(s)-s.settings.reserveFloor)/s.settings.dailySpendLimit) };
   return s;
 }
 function mutate(original, action, payload = {}) {
   const s = structuredClone(original); rollDay(s);
   if (action === 'create') {
+    if (s.frozen) throw new DomainError('Operator freeze is active; unfreeze before allocating capital.', 409);
     const name = typeof payload.name === 'string' ? payload.name.trim() : '';
     const strategy = typeof payload.strategy === 'string' ? payload.strategy.trim() : '';
     if (!name || name.length > 60) throw new DomainError('Agent name must contain 1–60 characters.');
@@ -57,7 +58,13 @@ function mutate(original, action, payload = {}) {
     const a=s.agents.find(a=>a.id===payload.id); if (!a) throw new DomainError('Agent not found.',404);
     const status=action==='pause'?'paused':'active'; if(a.status===status) throw new DomainError(`Agent is already ${status}.`,409);
     a.status=status; event(s,'agent',`${a.name} ${status==='active'?'resumed':'paused'} by operator.`);
+  } else if(action==='freeze'||action==='unfreeze') {
+    const target = action==='freeze';
+    if (Boolean(s.frozen)===target) throw new DomainError(`Operations are already ${target?'frozen':'running'}.`,409);
+    s.frozen=target; if(target) s.frozenAt=now(); else delete s.frozenAt;
+    event(s,'policy',target?'Operator emergency stop: all new simulated spending and allocations are halted.':'Operator lifted the emergency stop; simulated operations may resume.');
   } else if(action==='simulate') {
+    if (s.frozen) throw new DomainError('Operator freeze is active; unfreeze before running a simulation cycle.', 409);
     const scenarioName = payload.scenario === undefined ? 'normal' : payload.scenario;
     const scenario = Object.hasOwn(SCENARIOS, scenarioName) ? SCENARIOS[scenarioName] : null;
     if (!scenario) throw new DomainError(`Scenario must be one of: ${Object.keys(SCENARIOS).join(', ')}.`);

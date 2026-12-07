@@ -3,6 +3,14 @@ import { resolve } from 'node:path';
 import { createStore } from './store.js';
 export function createApp({store=createStore(),serveStatic=false}={}) {
   const app=express(); app.disable('x-powered-by'); app.use(express.json({limit:'16kb'}));
+  app.use((req,res,next)=>{
+    res.set({
+      'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cross-Origin-Opener-Policy':'same-origin',
+      'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    });
+    if (req.path.startsWith('/api')) res.set('Cache-Control','no-store');
+    next();
+  });
   // This single-operator sandbox has no identity provider. Reject cross-origin writes.
   app.use('/api', (req, res, next) => {
     const origin = req.get('origin');
@@ -22,6 +30,7 @@ export function createApp({store=createStore(),serveStatic=false}={}) {
   app.post('/api/agents',action('create'));
   app.post('/api/agents/:id/pause',action('pause',true)); app.post('/api/agents/:id/resume',action('resume',true));
   app.post('/api/simulate',action('simulate'));
+  app.post('/api/freeze',action('freeze')); app.post('/api/unfreeze',action('unfreeze'));
   app.post('/api/proposals/:id/approve',action('approve',true)); app.post('/api/proposals/:id/reject',action('reject',true));
   app.post('/api/settings',action('settings'));
   app.use('/api',(_req,res)=>res.status(404).json({error:'API route not found.'}));

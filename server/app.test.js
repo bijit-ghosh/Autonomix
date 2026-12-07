@@ -41,3 +41,21 @@ test('API refuses cross-origin writes and unknown resources', () => fixture(asyn
   const oversized=await post('/api/agents',{name:'x'.repeat(17000)});
   assert.equal(oversized.status,413);
 }));
+
+test('responses carry security headers and API responses are never cached', () => fixture(async ({base}) => {
+  const res = await fetch(base + '/api/state');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+}));
+
+test('freeze and unfreeze endpoints stop and restore simulation', () => fixture(async ({base, post}) => {
+  assert.equal((await post('/api/freeze')).status, 200);
+  assert.equal((await post('/api/simulate')).status, 409);
+  assert.equal((await post('/api/freeze')).status, 409);
+  const state = await (await post('/api/unfreeze')).json();
+  assert.equal(state.summary.frozen, false);
+  assert.equal((await post('/api/simulate')).status, 200);
+}));
