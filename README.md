@@ -1,4 +1,13 @@
-# Autonomix
+<h1 align="center"><img src="docs/assets/hero.svg" alt="Autonomix: an economic control plane for self-sustaining agents. Animation: a spend request passes plan, quote, authorize, reserve, execute and reconcile, while an over-cap request is stopped at the authorize gate. Autonomy tiers T0 to T3 are earned with evidence and an external grant." width="100%"></h1>
+
+<p align="center">
+  <a href="https://github.com/bijit-ghosh/Autonomix/actions/workflows/ci.yml"><img src="https://github.com/bijit-ghosh/Autonomix/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/mode-simulation%20only-bf4520" alt="Mode: simulation only">
+  <img src="https://img.shields.io/badge/node-%E2%89%A524-2e7d4f" alt="Node 24 or newer">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4f5d75" alt="MIT license"></a>
+</p>
+
+<p align="center"><a href="#run">Run it</a> · <a href="docs/diagrams/README.md">Architecture</a> · <a href="docs/ARCHITECTURE_REVIEW.md">Gap analysis</a> · <a href="docs/ROADMAP.md">Roadmap</a> · <a href="SECURITY.md">Security</a></p>
 
 An economic control plane for self-sustaining agents. This first release is a **local simulation sandbox**: it demonstrates treasury accounting, constrained agent operation, and human-reviewed improvement proposals. It does not trade, custody funds, execute model-generated code, or claim autonomous profitability.
 

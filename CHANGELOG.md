@@ -8,6 +8,7 @@
 - Security headers and `Cache-Control: no-store` on API responses.
 - `SECURITY.md`, issue and pull request templates, Dependabot configuration, `npm audit` in CI.
 - Architecture review, gap analysis and status diagram.
+- Animated README hero (dark-mode aware, honors reduced motion) and status badges.
 
 ### Changed
 - The server binds to `127.0.0.1` by default; set `HOST` to change it.
