@@ -9,7 +9,7 @@ import { hasRole } from '../core/permissions.js';
 import { runBenchmark } from '../core/evaluation.js';
 import { SCENARIOS } from '../core/market.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 const COOKIE = 'ax_session';
 
 function parseCookies(header = '') {
@@ -97,7 +97,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
 
   // ---- public ------------------------------------------------------------------
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: 'simulation', version: VERSION }));
-  app.get('/api/ready', (_req, res) => { try { store.ping(); res.json({ status: 'ready', adapter: rt.adapter.name, liveAdapters: false }); } catch { res.status(503).json({ status: 'unavailable' }); } });
+  app.get('/api/ready', (_req, res) => { try { store.ping(); res.json({ status: 'ready', adapter: rt.adapter.name, liveAdapters: false, liveResearchConfigured: Boolean(rt.liveResearchConfigured) }); } catch { res.status(503).json({ status: 'unavailable' }); } });
   app.get('/api/auth/status', (req, res) => res.json({ needsSetup: store.needsSetup(), allowSignup: cfg.allowSignup, user: req.principal || null, org: req.principal ? { id: req.principal.orgId, name: store.org(req.principal.orgId)?.name } : null }));
   app.post('/api/auth/setup', wrap((req, res) => {
     const user = store.setupOwner(req.body || {});
@@ -132,7 +132,10 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
 
   // ---- workspace ---------------------------------------------------------------
   const org = req => req.principal.orgId;
-  const view = req => store.get(org(req));
+  // Report bodies can be large; the polled state carries only their metadata. Job routes serve the text.
+  const slim = state => ({ ...state, jobs: state.jobs.map(j => j.report ? { ...j, report: { ...j.report, markdown: undefined, hasText: Boolean(j.report.markdown) } } : j) });
+  const view = req => slim(store.get(org(req)));
+  const jobFull = req => { const job = store.get(org(req)).jobs.find(j => j.id === req.params.id); if (!job) throw Object.assign(new Error('Job not found.'), { status: 404 }); return job; };
   const act = (role, action, payloadOf = req => req.body || {}) => [need(role), wrap((req, res) => { store.dispatch(org(req), action, payloadOf(req), actor(req)); res.json(view(req)); })];
 
   app.get('/api/state', need('viewer'), (req, res) => res.json(view(req)));
@@ -169,6 +172,26 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   app.post('/api/contracts', ...act('owner', 'createContract'));
   app.post('/api/contracts/:id/accept', ...act('owner', 'acceptContract', req => ({ id: req.params.id })));
   app.post('/api/contracts/:id/dispute', ...act('owner', 'disputeContract', req => ({ id: req.params.id })));
+  // ---- research-report pilot -------------------------------------------------------
+  app.get('/api/pilot', need('viewer'), (req, res) => { const v = view(req); res.json({ pilot: v.pilot, provider: rt.research(org(req)), tiers: v.tiers }); });
+  app.post('/api/pilot/settings', ...act('owner', 'pilotSettings'));
+  app.get('/api/jobs', need('viewer'), (req, res) => res.json(view(req).jobs));
+  app.get('/api/jobs/:id', need('viewer'), wrap((req, res) => res.json(jobFull(req))));
+  app.get('/api/jobs/:id/report.md', need('viewer'), wrap((req, res) => {
+    const job = jobFull(req);
+    if (!job.report?.markdown) throw Object.assign(new Error('No report is stored for this job.'), { status: 404 });
+    res.type('text/markdown').attachment(`autonomix-job-${job.number}.md`).send(job.report.markdown);
+  }));
+  app.post('/api/jobs', ...act('operator', 'createJob'));
+  app.post('/api/jobs/:id/fund', ...act('operator', 'fundJob', req => ({ ...req.body, jobId: req.params.id })));
+  app.post('/api/jobs/:id/produce', need('operator'), wrap(async (req, res) => { await rt.runJob(org(req), req.params.id, actor(req)); res.json(view(req)); }));
+  app.post('/api/jobs/:id/approve', ...act('operator', 'approveDelivery', req => ({ jobId: req.params.id })));
+  app.post('/api/jobs/:id/revise', ...act('operator', 'returnForRevision', req => ({ ...req.body, jobId: req.params.id })));
+  app.post('/api/jobs/:id/accept', ...act('operator', 'customerAccept', req => ({ jobId: req.params.id })));
+  app.post('/api/jobs/:id/dispute', ...act('operator', 'customerDispute', req => ({ ...req.body, jobId: req.params.id })));
+  app.post('/api/jobs/:id/cancel', ...act('operator', 'cancelJob', req => ({ ...req.body, jobId: req.params.id })));
+  app.post('/api/intents/:id/resolve', ...act('owner', 'resolveUnknown', req => ({ ...req.body, intentId: req.params.id })));
+
   app.post('/api/benchmarks', need('operator'), wrap((req, res) => {
     const { shock = 'normal', cycles = 120, seeds = 5 } = req.body || {};
     const agents = store.get(org(req)).agents;

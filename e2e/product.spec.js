@@ -147,6 +147,52 @@ test('benchmark lab runs a shock across the fleet', async ({ page }) => {
   await expect(page.getByRole('cell', { name: 'Cohort' })).toBeVisible();
 });
 
+test('research pilot: quote, record payment, produce, review and accept a report', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await signIn(page);
+  const before = (await api(page, 'state')).body;
+  const agent = before.agents.filter(a => a.status === 'active' && !['restricted', 'frozen'].includes(a.breaker)).sort((x, y) => y.balance - x.balance)[0];
+  expect((await api(page, 'pilot/settings', 'POST', { minTier: 0, agentId: agent.id, maxAttempts: 3 })).status).toBe(200);
+  await page.getByRole('button', { name: 'Research pilot' }).click();
+  await expect(page.getByRole('heading', { name: 'One paid workflow, fully accounted for.' })).toBeVisible();
+  await expect(page.getByText('Jobs run on the simulated writer')).toBeVisible();
+  await page.getByRole('button', { name: 'New job' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New research job' });
+  await dialog.getByLabel('Customer').fill('Northwind Ltd');
+  await dialog.getByLabel('Research question').fill('How are mid-size firms budgeting for AI agent spend controls?');
+  await dialog.getByLabel('Tier').selectOption('brief');
+  await dialog.getByRole('button', { name: 'Create quote' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Record payment' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Record payment' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Payment recorded and held' })).toBeVisible();
+  const held = (await api(page, 'state')).body;
+  expect(held.summary.customerFunds).toBe(4900);
+  expect(held.summary.totalBalance).toBe(before.summary.totalBalance);
+  // The simulated writer sometimes plants a defect or loses an outcome; retry the way an operator would.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const job = (await api(page, 'jobs')).body[0];
+    if (job.status === 'in_review') break;
+    if (job.status === 'producing') { await api(page, 'reconcile', 'POST', {}); await page.reload(); await page.getByRole('button', { name: 'Research pilot' }).click(); continue; }
+    await page.getByRole('button', { name: /Produce (report|revision)/ }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Production attempt finished' })).toBeVisible();
+  }
+  await expect(page.getByRole('button', { name: 'Approve & deliver' })).toBeVisible();
+  await expect(page.getByLabel('Automatic checks')).toContainText('Sources were actually retrieved during research');
+  await expect(page.locator('.report-preview pre')).toContainText('Simulated report');
+  await page.getByRole('button', { name: 'Approve & deliver' }).click();
+  await page.getByRole('button', { name: 'Customer accepted' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Revenue recognised' })).toBeVisible();
+  const after = (await api(page, 'state')).body;
+  expect(after.jobs[0].status).toBe('completed');
+  expect(after.summary.customerFunds).toBe(0);
+  expect(after.summary.reconciled).toBe(true);
+  expect(after.summary.ledgerBalanced).toBe(true);
+  expect((await api(page, 'audit/verify')).body.ok).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('owner invites a viewer who can read but not operate', async ({ page, browser }) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Settings' }).click();

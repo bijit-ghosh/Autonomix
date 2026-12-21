@@ -26,6 +26,8 @@ AUTONOMIX_DB_PATH=/var/lib/autonomix/db.sqlite AUTONOMIX_SECURE_COOKIES=true npm
 
 See `.env.example`. Behind HTTPS set `AUTONOMIX_SECURE_COOKIES=true` (Secure cookies + HSTS) and `AUTONOMIX_TRUST_PROXY=1` so rate limiting sees client IPs. Keep `AUTONOMIX_ALLOW_SIGNUP=false` unless you intend to host multiple organizations.
 
+**Live research writer (off by default).** `AUTONOMIX_RESEARCH_PROVIDER=claude` builds the live report writer, which calls the Claude API with web search and spends real money on the server's API account. It also needs credentials on the host (`ANTHROPIC_API_KEY` as a secret, or an `ant auth login` profile) and a workspace owner must permit it in the Research pilot policy. `AUTONOMIX_RESEARCH_MODEL` overrides the model (default `claude-opus-5-5`). Set the pilot rate sheet from the provider's current prices first. See [the pilot guide](PILOT_RESEARCH_REPORTS.md).
+
 ## Operations
 
 - **Health:** `/api/health` (liveness), `/api/ready` (database).

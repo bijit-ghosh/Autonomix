@@ -6,6 +6,7 @@ import { SCENARIOS, DEFAULT_PARAMS, DEFAULT_BREAKER, profileFor, quoteTask, next
 import { evaluateCandidate } from './evaluation.js';
 import { evaluateAutonomy } from './autonomy.js';
 import { authorizeAction } from './permissions.js';
+import { validateBrief, validateRates, quoteResearch, verifyReport, fingerprint, DEFAULT_RATES, REPORT_TIERS } from './research.js';
 
 export { SCENARIOS };
 export const LOSS_STREAK_LIMIT = 3;
@@ -36,9 +37,18 @@ export const ACCOUNTS = Object.freeze({
   revenue: id => `income:revenue:${id}`,
   refunds: id => `income:refunds:${id}`,
   compute: id => `expense:compute:${id}`,
+  review: id => `expense:human-review:${id}`,
+  customerFunds: jobId => `asset:customer-funds:${jobId}`,
+  deposits: jobId => `liability:customer-deposits:${jobId}`,
 });
 
-const TAIL = { events: 200, journal: 300, closedIntents: 150 };
+export const DEFAULT_PILOT = Object.freeze({
+  enabled: true, agentId: 'agent-atlas', minTier: 1, maxJobCost: 5_000, totalBudget: 50_000, maxOpenJobs: 5,
+  maxAttempts: 2, requireReview: true, reviewCost: 2_500, liveProviderAllowed: false, rates: DEFAULT_RATES,
+});
+const JOB_OPEN = new Set(['quoted', 'funded', 'producing', 'needs_revision', 'in_review', 'delivered']);
+
+const TAIL = { events: 200, journal: 300, closedIntents: 150, jobs: 100, jobReports: 30 };
 const INTENT_OPEN = new Set(['reserved', 'dispatched', 'unknown']);
 
 export function createEngine({ now, id }) {
@@ -86,7 +96,8 @@ export function createEngine({ now, id }) {
   // ---- derived figures ----------------------------------------------------
   const cashOf = (s, a) => balanceOf(s.balances, ACCOUNTS.cash(a.id));
   const reservedOf = (s, a) => balanceOf(s.balances, ACCOUNTS.reserved(a.id));
-  function totalCapital(s) { return sumPrefix(s.balances, 'asset:'); }
+  // Customer prepayments are held as assets matched by liabilities; they are never the owner's capital.
+  function totalCapital(s) { return sumPrefix(s.balances, 'asset:') + sumPrefix(s.balances, 'liability:'); }
   function openCommitments(s) { return sumPrefix(s.balances, 'asset:agent:') - s.agents.reduce((n, a) => n + cashOf(s, a), 0); }
   function unknownExposure(s, agentId) { return s.intents.filter(i => i.status === 'unknown' && (!agentId || i.agentId === agentId)).reduce((n, i) => n + i.maxCost, 0); }
   function contributed(s) { return -(balanceOf(s.balances, ACCOUNTS.equity) + balanceOf(s.balances, ACCOUNTS.adjustments)); }
@@ -135,6 +146,7 @@ export function createEngine({ now, id }) {
         proposalRecord({ agent: s.agents[1], title: 'Raise content pricing 25%', description: 'Charge a premium list price. Demand is price-elastic in this market, so evaluation may reject it.', change: { priceFactor: 1.25 }, risk: 'medium', source: 'seed', at }),
       );
     }
+    ensurePilot(s);
     event(s, ctx, 'system', 'Workspace initialized. All funds, workloads, and performance are simulated.');
     return { state: s, journal: ctx.journal, audit: ctx.audit };
   }
@@ -173,17 +185,24 @@ export function createEngine({ now, id }) {
     if (revenue) post(s, ctx, { kind: 'revenue', agentId: a.id, ref: intent.id, memo: `Cycle ${intent.tick}: settled simulated service revenue`, lines: [{ account: ACCOUNTS.cash(a.id), amount: revenue }, { account: ACCOUNTS.revenue(a.id), amount: -revenue }] });
     if (refund) post(s, ctx, { kind: 'refund', agentId: a.id, ref: intent.id, memo: `Cycle ${intent.tick}: customer refund issued`, lines: [{ account: ACCOUNTS.refunds(a.id), amount: refund }, { account: ACCOUNTS.cash(a.id), amount: -refund }] });
     a.spentToday = Math.max(0, a.spentToday - unused);
-    a.costs += actualCost; a.revenue += revenue; a.refunds += refund;
-    if (result.outcome === 'succeeded') a.tasksCompleted++; else a.failedTasks++;
-    const ev = a.evidence;
-    ev.settled++; ev.revenue += revenue; ev.refunds += refund; ev.cost += actualCost; if (refund) ev.refunded++;
-    if (ev.lastDay !== s.sim.day) { ev.observedDays++; ev.lastDay = s.sim.day; }
-    a.window.push({ revenue, refund, cost: actualCost });
-    if (a.window.length > DEFAULT_BREAKER.window) a.window.shift();
-    if (a.canary) { a.canary.revenue += revenue - refund; a.canary.cost += actualCost; a.canary.samples++; }
     intent.status = 'closed'; intent.outcome = result.outcome; intent.actualCost = actualCost; intent.revenue = revenue; intent.refund = refund; intent.updatedAt = now();
     const net = revenue - refund - actualCost;
     event(s, ctx, 'execution', `${a.name} ${result.outcome === 'succeeded' ? 'completed' : 'had a rejected'} task in cycle ${intent.tick}${intent.scenario === 'normal' ? '' : ` (${intent.scenario})`}: net ${net >= 0 ? '+' : ''}${(net / 100).toFixed(2)} USD.`, { intentId: intent.id });
+    recordEvidence(s, ctx, a, { revenue, refund, cost: actualCost, succeeded: result.outcome === 'succeeded' });
+  }
+
+  /** Books one settled unit of work into the agent's totals, autonomy evidence, breaker window and loss streak. */
+  function recordEvidence(s, ctx, a, { revenue, refund, cost, succeeded, costBooked = false }) {
+    if (!costBooked) a.costs += cost;
+    a.revenue += revenue; a.refunds += refund;
+    if (succeeded) a.tasksCompleted++; else a.failedTasks++;
+    const ev = a.evidence;
+    ev.settled++; ev.revenue += revenue; ev.refunds += refund; ev.cost += cost; if (refund) ev.refunded++;
+    if (ev.lastDay !== s.sim.day) { ev.observedDays++; ev.lastDay = s.sim.day; }
+    a.window.push({ revenue, refund, cost });
+    if (a.window.length > DEFAULT_BREAKER.window) a.window.shift();
+    if (a.canary) { a.canary.revenue += revenue - refund; a.canary.cost += cost; a.canary.samples++; }
+    const net = revenue - refund - cost;
     a.lossStreak = net < 0 ? (a.lossStreak || 0) + 1 : 0;
     if (a.lossStreak >= LOSS_STREAK_LIMIT) {
       a.status = 'paused'; a.lossStreak = 0;
@@ -199,6 +218,7 @@ export function createEngine({ now, id }) {
     a.spentToday = Math.max(0, a.spentToday - intent.maxCost);
     intent.status = 'cancelled'; intent.outcome = 'cancelled'; intent.updatedAt = now();
     event(s, ctx, 'policy', `${a.name}: intent cancelled before dispatch (${reason}); reservation released.`, { intentId: intent.id });
+    if (intent.kind === 'research') { const job = s.jobs.find(j => j.id === intent.jobId); if (job) jobStatus(s, ctx, job, job.attempts > 1 ? 'needs_revision' : 'funded', `Production cancelled before dispatch: ${reason}`); }
   }
 
   function revokeActiveGrants(s, ctx, a, reason) {
@@ -305,12 +325,13 @@ export function createEngine({ now, id }) {
       // Re-check authority immediately before the effect: freeze, pause, breaker, version and grant state.
       const reason = s.frozen.active ? 'workspace frozen' : a.status !== 'active' ? 'agent paused' : (a.breaker === 'frozen' || a.breaker === 'restricted') ? `${a.breaker} breaker` : a.version !== intent.agentVersion ? 'behavior version changed' : a.tier < intent.tier ? 'grant revoked' : '';
       if (reason) return releaseIntent(s, ctx, intent, reason);
-      intent.status = 'dispatched'; intent.attempts++; intent.providerRef = `sim:${intent.id}`; intent.updatedAt = now();
+      intent.status = 'dispatched'; intent.attempts++; intent.providerRef = intent.kind === 'research' ? `${intent.adapter}:${intent.id}` : `sim:${intent.id}`; intent.updatedAt = now();
     },
     record(s, ctx, p) {
       const intent = s.intents.find(i => i.id === p.intentId);
       if (!intent) throw new DomainError('Intent not found.', 404);
       if (intent.status !== 'dispatched') throw new DomainError(`Intent is ${intent.status}; outcome already recorded.`, 409);
+      if (intent.kind === 'research') return recordResearch(s, ctx, intent, p.result, 'record');
       const result = validResult(intent, p.result, true);
       if (result.outcome === 'unknown') {
         intent.status = 'unknown'; intent.updatedAt = now();
@@ -323,6 +344,7 @@ export function createEngine({ now, id }) {
       const intent = s.intents.find(i => i.id === p.intentId);
       if (!intent) throw new DomainError('Intent not found.', 404);
       if (intent.status !== 'unknown') throw new DomainError(`Intent is ${intent.status}; only unknown outcomes are reconciled.`, 409);
+      if (intent.kind === 'research') { intent.attempts++; return recordResearch(s, ctx, intent, p.result, 'reconcile'); }
       const result = validResult(intent, p.result, true);
       intent.attempts++;
       if (result.outcome === 'unknown') { intent.updatedAt = now(); event(s, ctx, 'reconciliation', `${intent.agentName}: reconciliation attempt ${intent.attempts} still unresolved; exposure held.`); return; }
@@ -514,6 +536,135 @@ export function createEngine({ now, id }) {
     },
     acceptContract(s, ctx, p) { const c = contractOf(s, p.id); settleContract(s, ctx, c, 'accepted'); },
     disputeContract(s, ctx, p) { const c = contractOf(s, p.id); settleContract(s, ctx, c, 'disputed'); },
+
+    // ---- research-report pilot ------------------------------------------------
+    pilotSettings(s, ctx, p) {
+      const next = { ...s.pilot };
+      const bool = (k, label) => { if (p[k] !== undefined) { if (typeof p[k] !== 'boolean') throw new DomainError(`${label} must be true or false.`); next[k] = p[k]; } };
+      bool('enabled', 'Pilot enabled'); bool('requireReview', 'Human review'); bool('liveProviderAllowed', 'Live provider permission');
+      if (p.agentId !== undefined) next.agentId = agentOf(s, p.agentId).id;
+      if (p.minTier !== undefined) next.minTier = intIn(p.minTier, 'Minimum tier', 0, 3);
+      if (p.maxJobCost !== undefined) next.maxJobCost = money(p.maxJobCost, 'Per-job cost cap', 1);
+      if (p.totalBudget !== undefined) next.totalBudget = money(p.totalBudget, 'Pilot budget', 1);
+      if (p.maxOpenJobs !== undefined) next.maxOpenJobs = intIn(p.maxOpenJobs, 'Open job limit', 1, 50);
+      if (p.maxAttempts !== undefined) next.maxAttempts = intIn(p.maxAttempts, 'Production attempts', 1, 3);
+      if (p.reviewCost !== undefined) next.reviewCost = money(p.reviewCost, 'Human review cost', 0);
+      if (p.rates !== undefined) { try { next.rates = validateRates({ ...next.rates, ...p.rates }); } catch (e) { throw new DomainError(e.message); } }
+      if (next.totalBudget < pilotCommitted(s)) throw new DomainError('Pilot budget cannot be set below what is already committed.', 409);
+      s.pilot = next;
+      event(s, ctx, 'policy', `Research pilot policy updated by owner${p.liveProviderAllowed === true ? ' (live provider permitted)' : p.liveProviderAllowed === false ? ' (live provider disabled)' : ''}.`, { pilot: { ...next, rates: undefined } });
+    },
+    createJob(s, ctx, p) {
+      if (!s.pilot.enabled) throw new DomainError('The research pilot is paused.', 423);
+      const customer = text(p.customer, 'Customer', 80);
+      let brief;
+      try { brief = validateBrief(p.brief || {}); } catch (e) { throw new DomainError(e.message); }
+      const open = s.jobs.filter(j => JOB_OPEN.has(j.status)).length;
+      if (open >= s.pilot.maxOpenJobs) throw new DomainError(`The pilot allows at most ${s.pilot.maxOpenJobs} open jobs.`, 409);
+      const a = agentOf(s, s.pilot.agentId);
+      const quote = quoteResearch(brief, s.pilot.rates, { priceFactor: a.params.priceFactor || 1 });
+      if (quote.maxCost > s.pilot.maxJobCost) throw new DomainError(`Worst-case cost ${(quote.maxCost / 100).toFixed(2)} USD exceeds the pilot per-job cap of ${(s.pilot.maxJobCost / 100).toFixed(2)} USD.`, 409);
+      s.jobSeq = (s.jobSeq || 0) + 1;
+      const job = { id: id(), number: s.jobSeq, customer, brief, quote, status: 'quoted', agentId: a.id, agentName: a.name, attempts: 0, cost: 0, revenue: 0, refund: 0, intentIds: [], report: null, history: [], createdAt: now(), updatedAt: now() };
+      s.jobs.unshift(job);
+      const closedJobs = s.jobs.filter(j => !JOB_OPEN.has(j.status));
+      for (const old of closedJobs.slice(TAIL.jobReports)) if (old.report?.markdown) old.report = { ...old.report, markdown: null, archived: true };
+      const excess = s.jobs.length - TAIL.jobs;
+      if (excess > 0) { const drop = new Set(closedJobs.slice(-excess).map(j => j.id)); s.jobs = s.jobs.filter(j => !drop.has(j.id)); }
+      jobStatus(s, ctx, job, 'quoted', `Quoted ${(quote.price / 100).toFixed(2)} USD; worst-case cost ${(quote.maxCost / 100).toFixed(2)} USD`);
+    },
+    fundJob(s, ctx, p) {
+      const job = jobOf(s, p.jobId, ['quoted']);
+      const paymentRef = text(p.paymentRef, 'Payment reference', 80);
+      const amount = p.amount === undefined ? job.quote.price : money(p.amount, 'Payment amount', 1);
+      if (amount !== job.quote.price) throw new DomainError('Payment must equal the quoted price.', 409);
+      post(s, ctx, { kind: 'customer-deposit', agentId: job.agentId, ref: job.id, memo: `Job #${job.number}: customer prepayment held until acceptance (${s.mode === 'simulation' ? 'simulated' : 'recorded'} payment ${paymentRef})`, lines: [{ account: ACCOUNTS.customerFunds(job.id), amount }, { account: ACCOUNTS.deposits(job.id), amount: -amount }] });
+      job.paymentRef = paymentRef;
+      jobStatus(s, ctx, job, 'funded', `Customer payment ${paymentRef} held in escrow; not revenue until accepted`);
+    },
+    startJob(s, ctx, p) {
+      const job = jobOf(s, p.jobId, ['funded', 'needs_revision']);
+      const adapter = p.adapter === undefined ? 'sim-writer' : text(p.adapter, 'Adapter', 40);
+      const live = p.live === true;
+      if (live && !s.pilot.liveProviderAllowed) throw new DomainError('The owner has not permitted the live provider for this workspace.', 403);
+      const a = agentOf(s, job.agentId);
+      const committed = pilotCommitted(s);
+      let reason = '';
+      if (!s.pilot.enabled) reason = 'the research pilot is paused';
+      else if (s.frozen.active) reason = 'the workspace is frozen';
+      else if (a.status !== 'active') reason = `${a.name} is paused`;
+      else if (a.breaker === 'restricted' || a.breaker === 'frozen') reason = `${a.name}'s ${a.breaker} circuit breaker`;
+      else if (a.tier < s.pilot.minTier) reason = `${a.name} is T${a.tier}; the pilot requires T${s.pilot.minTier} or higher`;
+      else if (job.attempts >= s.pilot.maxAttempts) reason = 'the job has used all production attempts';
+      else if (job.quote.maxCost > s.tierTaskCap[a.tier]) reason = `the T${a.tier} per-task cap`;
+      else if (job.quote.maxCost > s.pilot.maxJobCost) reason = 'the pilot per-job cost cap';
+      else if (committed + job.quote.maxCost > s.pilot.totalBudget) reason = 'the remaining pilot budget';
+      else if (cashOf(s, a) < job.quote.maxCost) reason = `${a.name}'s available cash`;
+      else if (a.spentToday + job.quote.maxCost > a.dailyLimit) reason = `${a.name}'s daily spending limit`;
+      else if (s.agents.reduce((n, x) => n + x.spentToday, 0) + job.quote.maxCost > s.settings.dailySpendLimit) reason = 'the workspace daily spending limit';
+      else if (totalCapital(s) - openCommitments(s) - job.quote.maxCost < s.settings.reserveFloor) reason = 'the reserve floor';
+      if (reason) throw new DomainError(`Production blocked by ${reason}.`, 409);
+      job.attempts++;
+      const intent = { id: id(), kind: 'research', jobId: job.id, idemKey: `${job.id}:${job.attempts}`, agentId: a.id, agentName: a.name, agentVersion: a.version, tier: a.tier, tick: s.sim.tick, scenario: 'research', adapter, live,
+        task: { brief: job.brief, expectedCost: job.quote.expectedCost, maxCost: job.quote.maxCost, rates: s.pilot.rates, attempt: job.attempts, revisionNote: job.revisionNote || '' },
+        maxCost: job.quote.maxCost, status: 'reserved', attempts: 0, createdAt: now(), updatedAt: now() };
+      post(s, ctx, { kind: 'reserve', agentId: a.id, ref: intent.id, memo: `Job #${job.number}: reserve worst-case research cost before production (attempt ${job.attempts})`, lines: [{ account: ACCOUNTS.reserved(a.id), amount: intent.maxCost }, { account: ACCOUNTS.cash(a.id), amount: -intent.maxCost }] });
+      a.spentToday += intent.maxCost;
+      s.intents.push(intent); job.intentIds.push(intent.id);
+      s.lastJobIntent = intent.id;
+      jobStatus(s, ctx, job, 'producing', `Attempt ${job.attempts} reserved ${(intent.maxCost / 100).toFixed(2)} USD via ${adapter}${live ? ' (live provider)' : ''}`);
+    },
+    approveDelivery(s, ctx, p) {
+      const job = jobOf(s, p.jobId, ['in_review']);
+      chargeReview(s, ctx, job);
+      job.reviewedBy = ctx.actorLabel; job.reviewedAt = now();
+      jobStatus(s, ctx, job, 'delivered', `Human review approved by ${ctx.actorLabel}; report sent to ${job.customer}`);
+    },
+    returnForRevision(s, ctx, p) {
+      const job = jobOf(s, p.jobId, ['in_review']);
+      const note = text(p.note, 'Revision note', 300);
+      chargeReview(s, ctx, job);
+      job.revisionNote = note;
+      if (job.attempts >= s.pilot.maxAttempts) return failJob(s, ctx, job, `Reviewer rejected the final attempt: ${note}`);
+      jobStatus(s, ctx, job, 'needs_revision', `Returned for revision by ${ctx.actorLabel}: ${note}`);
+    },
+    customerAccept(s, ctx, p) {
+      const job = jobOf(s, p.jobId, ['delivered']);
+      recognizeRevenue(s, ctx, job);
+      const a = agentOf(s, job.agentId);
+      recordEvidence(s, ctx, a, { revenue: job.revenue, refund: 0, cost: job.cost, succeeded: true, costBooked: true });
+      jobStatus(s, ctx, job, 'completed', `Customer accepted; ${(job.revenue / 100).toFixed(2)} USD recognised as revenue, job margin ${(((job.revenue - job.cost) / job.revenue) * 100).toFixed(0)}%`);
+    },
+    customerDispute(s, ctx, p) {
+      const job = jobOf(s, p.jobId, ['delivered']);
+      const reason = text(p.reason, 'Dispute reason', 300);
+      recognizeRevenue(s, ctx, job);
+      const a = agentOf(s, job.agentId);
+      post(s, ctx, { kind: 'refund', agentId: a.id, ref: job.id, memo: `Job #${job.number}: full refund after customer dispute`, lines: [{ account: ACCOUNTS.refunds(a.id), amount: job.revenue }, { account: ACCOUNTS.cash(a.id), amount: -job.revenue }] });
+      job.refund = job.revenue; job.disputeReason = reason;
+      recordEvidence(s, ctx, a, { revenue: job.revenue, refund: job.refund, cost: job.cost, succeeded: false, costBooked: true });
+      jobStatus(s, ctx, job, 'refunded', `Customer disputed (${reason}); refunded in full; ${(job.cost / 100).toFixed(2)} USD research cost absorbed`);
+    },
+    cancelJob(s, ctx, p) {
+      const job = jobOf(s, p.jobId, ['quoted', 'funded', 'needs_revision']);
+      const reason = text(p.reason, 'Cancellation reason', 200);
+      if (job.status !== 'quoted') returnDeposit(s, ctx, job, 'cancelled');
+      if (job.cost) recordEvidence(s, ctx, agentOf(s, job.agentId), { revenue: 0, refund: 0, cost: job.cost, succeeded: false, costBooked: true });
+      jobStatus(s, ctx, job, 'cancelled', reason);
+    },
+    resolveUnknown(s, ctx, p) {
+      const intent = s.intents.find(i => i.id === p.intentId);
+      if (!intent) throw new DomainError('Intent not found.', 404);
+      if (intent.status !== 'unknown') throw new DomainError(`Intent is ${intent.status}; only unknown outcomes can be resolved.`, 409);
+      const evidence = text(p.evidence, 'Provider evidence reference', 200);
+      if (!['succeeded', 'rejected'].includes(p.outcome)) throw new DomainError('Outcome must be succeeded or rejected.');
+      if (!Number.isSafeInteger(p.actualCost) || p.actualCost < 0) throw new DomainError('Actual cost must be a nonnegative integer number of cents.');
+      intent.attempts++; intent.resolvedBy = ctx.actorLabel; intent.resolutionEvidence = evidence;
+      event(s, ctx, 'reconciliation', `${intent.agentName}: unknown outcome resolved manually by ${ctx.actorLabel} from provider evidence "${evidence}".`, { intentId: intent.id });
+      if (intent.kind === 'research') return recordResearch(s, ctx, intent, { outcome: 'rejected', actualCost: p.actualCost, note: `Resolved manually as ${p.outcome}; no deliverable was recovered` }, 'manual');
+      if (p.actualCost > intent.maxCost) throw new DomainError('Actual cost must be within the reserved maximum.');
+      settleIntent(s, ctx, intent, { outcome: p.outcome, actualCost: p.actualCost, revenue: 0, refund: 0 });
+    },
   };
 
   function contractOf(s, contractId) {
@@ -528,12 +679,118 @@ export function createEngine({ now, id }) {
     event(s, ctx, 'contract', `${c.parentName} → ${c.childName}: contract ${status}; escrow ${status === 'accepted' ? 'released to subcontractor' : 'returned to parent'}.`);
   }
 
+
+  // ---- research job helpers ---------------------------------------------------
+  function ensurePilot(s) {
+    if (!s.pilot) s.pilot = { ...DEFAULT_PILOT, agentId: s.agents.some(a => a.id === DEFAULT_PILOT.agentId) ? DEFAULT_PILOT.agentId : (s.agents[0]?.id || null) };
+    if (!s.jobs) s.jobs = [];
+    if (s.pilotSpent === undefined) s.pilotSpent = 0;
+  }
+  function pilotCommitted(s) {
+    return s.pilotSpent + s.intents.filter(i => i.kind === 'research' && INTENT_OPEN.has(i.status)).reduce((n, i) => n + i.maxCost, 0);
+  }
+  function jobOf(s, jobId, allowed) {
+    const job = s.jobs.find(j => j.id === jobId);
+    if (!job) throw new DomainError('Job not found.', 404);
+    if (allowed && !allowed.includes(job.status)) throw new DomainError(`Job #${job.number} is ${job.status.replace('_', ' ')}; this step needs it to be ${allowed.map(x => x.replace('_', ' ')).join(' or ')}.`, 409);
+    return job;
+  }
+  function jobStatus(s, ctx, job, status, note) {
+    job.status = status; job.updatedAt = now();
+    job.history.push({ at: now(), status, by: ctx.actorLabel, note });
+    if (job.history.length > 40) job.history.shift();
+    event(s, ctx, 'pilot', `Job #${job.number} (${job.customer}): ${status.replace('_', ' ')}. ${note}.`, { jobId: job.id });
+  }
+  function returnDeposit(s, ctx, job, why) {
+    const held = balanceOf(s.balances, ACCOUNTS.customerFunds(job.id));
+    if (!held) return;
+    post(s, ctx, { kind: 'customer-refund', agentId: job.agentId, ref: job.id, memo: `Job #${job.number}: prepayment returned to customer (${why}); never recognised as revenue`, lines: [{ account: ACCOUNTS.deposits(job.id), amount: held }, { account: ACCOUNTS.customerFunds(job.id), amount: -held }] });
+  }
+  function recognizeRevenue(s, ctx, job) {
+    const amount = balanceOf(s.balances, ACCOUNTS.customerFunds(job.id));
+    if (amount !== job.quote.price) throw new DomainError('Held customer funds do not match the quoted price; reconcile before settlement.', 409);
+    post(s, ctx, { kind: 'revenue', agentId: job.agentId, ref: job.id, memo: `Job #${job.number}: accepted delivery; customer prepayment released and recognised as revenue`, lines: [
+      { account: ACCOUNTS.deposits(job.id), amount }, { account: ACCOUNTS.revenue(job.agentId), amount: -amount },
+      { account: ACCOUNTS.cash(job.agentId), amount }, { account: ACCOUNTS.customerFunds(job.id), amount: -amount },
+    ] });
+    job.revenue = amount;
+  }
+  /** Human review time is part of the full cost of service: it is charged to the agent like any other expense. */
+  function chargeReview(s, ctx, job) {
+    const amount = s.pilot.reviewCost ?? DEFAULT_PILOT.reviewCost;
+    if (!amount) return;
+    const a = agentOf(s, job.agentId);
+    const fromAgent = Math.min(amount, cashOf(s, a)), fromTreasury = amount - fromAgent;
+    if (fromTreasury > balanceOf(s.balances, ACCOUNTS.treasury)) throw new DomainError('Not enough funds to cover the human review cost.', 409);
+    post(s, ctx, { kind: 'review', agentId: a.id, ref: job.id, memo: `Job #${job.number}: human review time charged to ${a.name}`, lines: [{ account: ACCOUNTS.review(a.id), amount }, { account: ACCOUNTS.cash(a.id), amount: -fromAgent }, { account: ACCOUNTS.treasury, amount: -fromTreasury }] });
+    a.costs += amount; job.cost += amount; job.reviewCost = (job.reviewCost || 0) + amount;
+  }
+
+  function failJob(s, ctx, job, note) {
+    returnDeposit(s, ctx, job, 'delivery failed');
+    recordEvidence(s, ctx, agentOf(s, job.agentId), { revenue: 0, refund: 0, cost: job.cost, succeeded: false, costBooked: true });
+    jobStatus(s, ctx, job, 'failed', `${note}; prepayment returned, ${(job.cost / 100).toFixed(2)} USD research cost absorbed`);
+  }
+
+  /** Settles a research production attempt: metered cost (with overrun handling), then automatic checks. */
+  function recordResearch(s, ctx, intent, result, via) {
+    if (!result || typeof result !== 'object' || !['succeeded', 'rejected', 'unknown'].includes(result.outcome)) throw new DomainError('Outcome must be succeeded, rejected or unknown.');
+    const job = s.jobs.find(j => j.id === intent.jobId);
+    if (!job) throw new DomainError('Job for this intent no longer exists.', 409);
+    if (result.outcome === 'unknown') {
+      intent.status = 'unknown'; intent.updatedAt = now();
+      event(s, ctx, 'reconciliation', `Job #${job.number}: production outcome unknown; ${(intent.maxCost / 100).toFixed(2)} USD stays reserved until the provider record is reconciled.`, { intentId: intent.id, jobId: job.id });
+      return;
+    }
+    const actualCost = result.actualCost;
+    if (!Number.isSafeInteger(actualCost) || actualCost < 0 || actualCost > MAX_MONEY) throw new DomainError('Actual cost must be a nonnegative integer number of cents.');
+    const a = agentOf(s, intent.agentId);
+    const booked = Math.min(actualCost, intent.maxCost);
+    post(s, ctx, { kind: 'usage', agentId: a.id, ref: intent.id, memo: `Job #${job.number}: metered research usage (reserved ${intent.maxCost}, used ${actualCost})${intent.live ? ' — live provider' : ' — simulated provider'}`, lines: [
+      { account: ACCOUNTS.compute(a.id), amount: booked }, { account: ACCOUNTS.cash(a.id), amount: intent.maxCost - booked }, { account: ACCOUNTS.reserved(a.id), amount: -intent.maxCost },
+    ] });
+    a.spentToday = Math.max(0, a.spentToday - (intent.maxCost - booked));
+    const overrun = actualCost - booked;
+    if (overrun > 0) {
+      const fromAgent = Math.min(overrun, cashOf(s, a));
+      const fromTreasury = overrun - fromAgent;
+      if (fromTreasury > balanceOf(s.balances, ACCOUNTS.treasury)) throw new DomainError('Cost overrun exceeds all available funds; freeze and reconcile manually.', 409);
+      post(s, ctx, { kind: 'overrun', agentId: a.id, ref: intent.id, memo: `Job #${job.number}: usage exceeded the reservation by ${overrun}; paid from ${fromTreasury ? 'agent cash and treasury' : 'agent cash'}`, lines: [
+        { account: ACCOUNTS.compute(a.id), amount: overrun }, { account: ACCOUNTS.cash(a.id), amount: -fromAgent }, { account: ACCOUNTS.treasury, amount: -fromTreasury },
+      ] });
+      s.pilot = { ...s.pilot, enabled: false };
+      event(s, ctx, 'policy', `RESEARCH PILOT PAUSED: job #${job.number} used ${(actualCost / 100).toFixed(2)} USD against a ${(intent.maxCost / 100).toFixed(2)} USD reservation. Review the rate sheet before re-enabling.`, { jobId: job.id });
+    }
+    job.cost += actualCost; s.pilotSpent += actualCost; a.costs += actualCost;
+    intent.status = 'closed'; intent.outcome = result.outcome; intent.actualCost = actualCost; intent.revenue = 0; intent.refund = 0; intent.updatedAt = now();
+    if (result.usage) intent.usage = result.usage;
+    if (via === 'reconcile') event(s, ctx, 'reconciliation', `Job #${job.number}: unknown production outcome reconciled as ${result.outcome} from provider record.`, { intentId: intent.id });
+    const markdown = typeof result.report === 'string' ? result.report.slice(0, 120_000) : '';
+    if (result.outcome !== 'succeeded' || !markdown) {
+      job.lastError = typeof result.note === 'string' ? result.note.slice(0, 300) : 'The provider returned no report.';
+      if (job.attempts >= s.pilot.maxAttempts) return failJob(s, ctx, job, `Production attempt ${job.attempts} produced no deliverable`);
+      return jobStatus(s, ctx, job, 'needs_revision', `Attempt ${job.attempts} produced no deliverable (${job.lastError})`);
+    }
+    const retrievedUrls = Array.isArray(result.retrievedUrls) ? result.retrievedUrls.filter(u => typeof u === 'string').slice(0, 500) : [];
+    const verification = verifyReport(job.brief, markdown, { retrievedUrls, simulated: !intent.live });
+    job.report = { markdown, fingerprint: fingerprint(markdown), attempt: job.attempts, adapter: intent.adapter, live: intent.live, model: typeof result.model === 'string' ? result.model.slice(0, 60) : null, retrieved: retrievedUrls.length, producedAt: now(), verification };
+    if (!verification.passed) {
+      const failed = verification.checks.filter(c => !c.passed).map(c => c.label).join('; ');
+      if (job.attempts >= s.pilot.maxAttempts) return failJob(s, ctx, job, `Automatic checks failed on the final attempt (${failed})`);
+      job.revisionNote = `Fix: ${failed}`;
+      return jobStatus(s, ctx, job, 'needs_revision', `Automatic checks failed (${failed})`);
+    }
+    if (s.pilot.requireReview) return jobStatus(s, ctx, job, 'in_review', `All ${verification.checks.length} automatic checks passed; waiting for human review`);
+    jobStatus(s, ctx, job, 'delivered', `All ${verification.checks.length} automatic checks passed; delivered without review (owner policy)`);
+  }
+
   // ---- public API -----------------------------------------------------------
   function mutate(original, action, payload = {}, actor = { kind: 'user', role: 'owner', id: 'local', label: 'operator' }) {
     const auth = authorizeAction(actor, action);
     if (!auth.ok) throw new DomainError(auth.reason, auth.status);
     if (!actions[action]) throw new DomainError('Unknown action.', 404);
     const s = structuredClone(original);
+    ensurePilot(s);
     const ctx = { journal: [], audit: [], actorLabel: actor.label || actor.id || actor.kind };
     actions[action](s, ctx, payload && typeof payload === 'object' ? payload : {});
     const tb = trialBalance(s.balances);
@@ -544,6 +801,7 @@ export function createEngine({ now, id }) {
 
   function present(state) {
     const s = structuredClone(state);
+    ensurePilot(s);
     const agents = s.agents.map(a => {
       const balance = cashOf(s, a), reserved = reservedOf(s, a);
       const total = a.tasksCompleted + a.failedTasks;
@@ -566,13 +824,24 @@ export function createEngine({ now, id }) {
       treasury: { balance: treasuryBalance, initialBalance: contributed(s), contributedCapital: contributed(s) },
       settings: s.settings, policy: s.policy, tierTaskCap: s.tierTaskCap, frozen: s.frozen,
       agents, intents: s.intents.slice().reverse(), grants: s.grants, proposals: s.proposals, contracts: s.contracts, events: s.events, ledger,
+      jobs: s.jobs, tiers: REPORT_TIERS,
+      pilot: (() => {
+        const committed = pilotCommitted(s);
+        const done = s.jobs.filter(j => ['completed', 'refunded'].includes(j.status));
+        const revenue = done.reduce((n, j) => n + j.revenue - j.refund, 0);
+        const cost = s.jobs.reduce((n, j) => n + j.cost, 0);
+        const reviewCost = s.jobs.reduce((n, j) => n + (j.reviewCost || 0), 0);
+        return { ...s.pilot, spent: s.pilotSpent, committed, remaining: Math.max(0, s.pilot.totalBudget - committed), openJobs: s.jobs.filter(j => JOB_OPEN.has(j.status)).length,
+          completed: s.jobs.filter(j => j.status === 'completed').length, refunded: s.jobs.filter(j => j.status === 'refunded').length, failed: s.jobs.filter(j => j.status === 'failed').length,
+          netRevenue: revenue, cost, reviewCost, net: revenue - cost, customerFundsHeld: sumPrefix(s.balances, 'asset:customer-funds:') };
+      })(),
       accounts: Object.entries(s.balances).map(([account, row]) => ({ account, ...row })).sort((x, y) => x.account.localeCompare(y.account)),
       chain: s.chain,
       summary: {
         totalBalance, totalRevenue, totalCosts, totalRefunds, netProfit: totalRevenue - totalRefunds - totalCosts,
         activeAgents: agents.filter(a => a.status === 'active').length, totalAgents: agents.length,
         runwayDays: Math.floor(Math.max(0, totalBalance - reserved - s.settings.reserveFloor) / s.settings.dailySpendLimit),
-        reserved, escrow, unknownExposure: unknownExposure(s), openIntents: s.intents.filter(i => INTENT_OPEN.has(i.status)).length,
+        reserved, escrow, customerFunds: sumPrefix(s.balances, 'asset:customer-funds:'), unknownExposure: unknownExposure(s), openIntents: s.intents.filter(i => INTENT_OPEN.has(i.status)).length,
         spentToday: agents.reduce((n, a) => n + a.spentToday, 0), ledgerBalanced: tb.balanced,
         reconciled: totalBalance === contributed(s) + totalRevenue - totalRefunds - totalCosts,
       },

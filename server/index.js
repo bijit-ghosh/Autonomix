@@ -2,13 +2,22 @@ import { createApp, VERSION } from './app.js';
 import { createStore } from './store.js';
 import { createRuntime } from './runtime.js';
 
+// The live research writer is built only on explicit opt-in; the owner must still permit it per workspace.
+async function liveWriterFromEnv() {
+  if (process.env.AUTONOMIX_RESEARCH_PROVIDER !== 'claude') return null;
+  const { createClaudeWriterAdapter } = await import('../adapters/research/claude-writer.js');
+  return createClaudeWriterAdapter({ model: process.env.AUTONOMIX_RESEARCH_MODEL || undefined });
+}
+
 const production = process.env.NODE_ENV === 'production';
 const level = process.env.LOG_LEVEL || 'info';
 const levels = { debug: 0, info: 1, warn: 2, error: 3, silent: 9 };
 const log = (lvl, msg, data = {}) => { if (levels[lvl] >= (levels[level] ?? 1)) process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), level: lvl, msg, ...data }) + '\n'); };
 
 const store = createStore(process.env.AUTONOMIX_DB_PATH || 'data/autonomix.sqlite');
-const runtime = createRuntime({ store, log });
+const liveWriter = await liveWriterFromEnv();
+const runtime = createRuntime({ store, log, liveWriter });
+if (liveWriter) log('warn', 'live_research_provider_configured', { model: liveWriter.model, note: 'Real API spend once an owner permits it in the workspace.' });
 runtime.recover();
 if (process.env.AUTONOMIX_AUTOPILOT !== 'off') runtime.start();
 

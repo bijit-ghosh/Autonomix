@@ -1,4 +1,4 @@
-# Maturity assessment (v1.0, 2026-12-21)
+# Maturity assessment (v1.1, 2026-12-21)
 
 Scores rate how complete and verified each capability is **for its stated scope**. Scope matters: Autonomix 1.0 is a production-grade *simulation* control plane. Live funds and external effects are intentionally not connected (see `AGENTS.md`), so "live" columns stay at their prerequisite stage regardless of code quality.
 
@@ -14,8 +14,9 @@ Scores rate how complete and verified each capability is **for its stated scope*
 | Audit and evidence | 2 | 10 | Hash-chained journal + audit, tamper-detection test, CSV/JSON export | External anchoring of head hashes |
 | Benchmarks and shocks | 1 | 10 | Deterministic cohort runner, six scenarios, survival/drawdown metrics | Long-horizon live cohorts |
 | Escrow / delegation | 0 | 9 | Escrow lock, accept/dispute/expiry, internal-transfer accounting | Agent-initiated contracts require T3 live evidence |
-| Truthfulness gate for outbound claims | 0 | 3 | Commitments limited to typed intents; no outbound messaging exists | Claim/provenance checker before any customer messaging |
+| Truthfulness gate for outbound claims | 0 | 6 | v1.1: every research deliverable passes structure, citation, provenance, cited-figure and no-guarantee checks, then human review, before delivery | Fact checking of findings; the same gate on any automated customer messaging |
+| Research-report pilot (first paid workflow) | — | 8 | v1.1: quote → held prepayment → reservation → production → checks → review → acceptance/refund, with full cost including review time; live writer tested against a mocked API | A real payment connector, durable provider lookups, and a measured live cohort |
 | Operations | 2 | 9 | Docker, compose, Render blueprint, readiness, metrics, logs, backups, migrations, graceful shutdown | Managed DB for horizontal scale; external alerting |
-| Test coverage | 5 | 10 | 49 unit/API + 11 browser tests, CI with audit and container build | — |
+| Test coverage | 5 | 10 | 72 unit/API + 12 browser tests, CI with audit and container build | — |
 
-**Overall:** the simulation platform is feature-complete against the ten-capability plan except the truthfulness gate (only meaningful once outbound messaging exists). Live commercial readiness is gated by non-code decisions — legal ownership, custody, jurisdiction, and an independent security review — listed in [launch readiness](LAUNCH_READINESS.md).
+**Overall:** the simulation platform is feature-complete against the ten-capability plan. v1.1 adds the first paid workflow and raises the truthfulness gate to 6: deliverables are checked and reviewed, but findings are not fact-checked and no automated customer messaging exists. The live writer has been exercised only against a mocked API in this environment; no real API calls were made. Live commercial readiness is gated by non-code decisions — legal ownership, custody, jurisdiction, and an independent security review — listed in [launch readiness](LAUNCH_READINESS.md).

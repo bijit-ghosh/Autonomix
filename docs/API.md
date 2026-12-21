@@ -44,6 +44,25 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 | POST | `/contracts/:id/accept` · `/dispute` | owner | Release to child or return to parent |
 | POST | `/benchmarks` | operator | `{shock, cycles, seeds}`; returns results, does not change state |
 
+## Research-report pilot
+
+| Method | Path | Role | Body / purpose |
+| --- | --- | --- | --- |
+| GET | `/pilot` | viewer | Pilot policy and totals, tier price list, and which writer jobs will use (`provider.writer`, `live`, `liveConfigured`, `model`) |
+| POST | `/pilot/settings` | owner | Any of `{enabled, agentId, minTier, totalBudget, maxJobCost, maxOpenJobs, maxAttempts, requireReview, reviewCost, liveProviderAllowed, rates}` |
+| GET | `/jobs` | viewer | Jobs without report text |
+| GET | `/jobs/:id` | viewer | One job with report text, checks and history |
+| GET | `/jobs/:id/report.md` | viewer | Report download |
+| POST | `/jobs` | operator | `{customer, brief: {question, tier?, audience?, scope?, sections?}}` quotes a job |
+| POST | `/jobs/:id/fund` | operator | `{paymentRef, amount?}` records the prepayment (held as a liability) |
+| POST | `/jobs/:id/produce` | operator | Reserves the worst case and runs one production attempt |
+| POST | `/jobs/:id/approve` · `/revise` | operator | Human review; `/revise` takes `{note}`. Each decision charges the reviewer cost |
+| POST | `/jobs/:id/accept` · `/dispute` | operator | Recognise revenue, or `{reason}` refund in full |
+| POST | `/jobs/:id/cancel` | operator | `{reason}`; returns any held prepayment |
+| POST | `/intents/:id/resolve` | owner | `{outcome, actualCost, evidence}` resolves an unknown outcome from provider records |
+
+`/state` carries jobs without report text (`report.hasText` says whether text is stored).
+
 ## Ledger, audit and administration
 
 | Method | Path | Role | Purpose |

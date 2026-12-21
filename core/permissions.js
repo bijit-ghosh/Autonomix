@@ -12,6 +12,10 @@ export const ACTION_ROLES = Object.freeze({
   create: 'owner', settings: 'owner', unfreeze: 'owner', fund: 'owner', allocate: 'owner', withdraw: 'owner',
   issueGrant: 'owner', revokeGrant: 'owner', reverse: 'owner', adjust: 'owner',
   createContract: 'owner', acceptContract: 'owner', disputeContract: 'owner',
+  // Research-report pilot: operators run jobs; only owners set pilot policy or resolve unknown provider outcomes by hand.
+  createJob: 'operator', fundJob: 'operator', startJob: 'operator', approveDelivery: 'operator', returnForRevision: 'operator',
+  customerAccept: 'operator', customerDispute: 'operator', cancelJob: 'operator',
+  pilotSettings: 'owner', resolveUnknown: 'owner',
 });
 
 // Actions the background scheduler may run on its own; it never touches capital, policy or grants.

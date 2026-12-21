@@ -48,3 +48,17 @@ td select{background:#101114;border:1px solid #3a3b45;border-radius:5px;color:#e
 .text-btn.center{margin:18px auto 0}
 .auth-foot{display:flex;gap:6px;align-items:center;justify-content:center;color:#6f737d;font-size:10px;margin-top:22px}
 @media(max-width:560px){.nav{overflow-x:auto;justify-content:flex-start}.nav button{flex-shrink:0}.kv{grid-template-columns:1fr}.form-inline .form-field{min-width:100%}}
+/* Research pilot */
+tr.clickable{cursor:pointer}tr.clickable:hover td{background:#1c1d21}tr.selected td{background:#1f1d26}
+.wrap.clamp{max-width:340px;overflow:hidden;text-overflow:ellipsis}
+.flow-list{margin:0;padding:20px 22px 20px 40px;display:flex;flex-direction:column;gap:11px;font-size:11px;color:#a5a8b1;line-height:1.55}.flow-list strong{color:#e1e2e8;font-weight:500}
+.job-detail{padding:20px 22px 22px;display:flex;flex-direction:column;gap:20px}
+.job-meta{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px}.job-meta p{margin-top:6px;font-size:13px;line-height:1.55;color:#e3e4ea}
+.job-facts{display:flex;flex-direction:column;gap:6px;font-size:11px;color:#a3a6ae}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}.checks .policy-copy{grid-column:1/-1}
+.check{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--line);border-radius:7px;padding:11px 12px;font-size:11px}.check strong{display:block;font-weight:500;color:#dfe0e6}.check small{display:block;margin-top:4px;color:#8a8d96;line-height:1.45}
+.check.ok svg{color:var(--lime)}.check.bad{border-color:#5a3438;background:#231a1c}.check.bad svg{color:#ec9a9f}
+.report-preview{border:1px solid var(--line);border-radius:8px;overflow:hidden}.report-head{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);font-size:11px}
+.report-preview pre{margin:0;padding:16px 18px;max-height:420px;overflow:auto;white-space:pre-wrap;font:12px/1.65 'DM Sans',sans-serif;color:#c9cbd3;background:#141518}
+.job-history{display:flex;flex-direction:column;gap:9px;font-size:11px}.history-row{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:12px;align-items:center;color:#b3b5be}
+@media(max-width:900px){.job-meta{grid-template-columns:1fr}.history-row{grid-template-columns:1fr}}

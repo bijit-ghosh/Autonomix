@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Bot, ChevronRight, FlaskConical, Gauge, LayoutDashboard, LogOut, OctagonX, Play, Plus, ScrollText, Settings2, ShieldCheck, Wallet, Workflow, Zap } from 'lucide-react';
+import { Activity, Bot, ChevronRight, FileSearch, FlaskConical, Gauge, LayoutDashboard, LogOut, OctagonX, Play, Plus, ScrollText, Settings2, ShieldCheck, Wallet, Workflow, Zap } from 'lucide-react';
 import { api, can } from './api.js';
 import { FormModal } from './ui.jsx';
 import * as V from './views.jsx';
+import { Pilot, renderPilotModal } from './pilot.jsx';
 
 const SECTIONS = [
   ['Overview', LayoutDashboard, 'Your agents. Their economy.'],
   ['Agents', Bot, 'An accountable workforce.'],
   ['Operations', Workflow, 'Every effect, reserved and reconciled.'],
+  ['Research pilot', FileSearch, 'One paid workflow, fully accounted for.'],
   ['Treasury', Wallet, 'Capital with a purpose.'],
   ['Improvement lab', FlaskConical, 'Better, with evidence.'],
   ['Autonomy', ShieldCheck, 'Permissions are earned, not assumed.'],
@@ -40,9 +42,10 @@ export default function Workspace({ user, org, onSignOut }) {
 
   if (!state) return <div className="loading"><div className="loading-inner">{error ? <><p role="alert">{error}</p><button className="btn" onClick={load}>Retry</button></> : 'Opening your workspace…'}</div></div>;
   const pending = state.proposals.filter(p => p.status === 'pending').length;
+  const waiting = (state.jobs || []).filter(j => j.status === 'in_review' || j.status === 'delivered').length;
   const ctx = { state, user, busy, act, setModal, setView, view, notify, load, setError };
   const [, , title] = SECTIONS.find(([name]) => name === view);
-  const Page = { Overview: V.Overview, Agents: V.AgentsPage, Operations: V.Operations, Treasury: V.Treasury, 'Improvement lab': V.Lab, Autonomy: V.Autonomy, Benchmarks: V.Benchmarks, Audit: V.Audit, Settings: V.Settings }[view];
+  const Page = { Overview: V.Overview, Agents: V.AgentsPage, Operations: V.Operations, 'Research pilot': Pilot, Treasury: V.Treasury, 'Improvement lab': V.Lab, Autonomy: V.Autonomy, Benchmarks: V.Benchmarks, Audit: V.Audit, Settings: V.Settings }[view];
   const modalProps = { busy, error, onClose: () => { setModal(null); setError(''); } };
   const submitModal = async (path, body, message) => { if (await act(path, body, message)) setModal(null); };
 
@@ -51,7 +54,7 @@ export default function Workspace({ user, org, onSignOut }) {
       <div className="brand"><span className="brandmark"><Zap size={27} fill="currentColor" /></span><span className="brand-name">autonomix<span style={{ color: '#c9ef8a' }}>.</span></span></div>
       <div className="workspace"><span>{(org?.name || 'AX').slice(0, 2).toUpperCase()}</span><div><strong>{org?.name || state.workspace.name}</strong><small>{user.role} · simulation</small></div></div>
       <div className="nav-label">CONTROL PLANE</div>
-      <nav className="nav" aria-label="Main navigation">{SECTIONS.map(([name, Icon]) => <button key={name} className={view === name ? 'active' : ''} onClick={() => { setView(name); setError(''); }} aria-label={name} aria-current={view === name ? 'page' : undefined}><Icon size={17} /><span>{name}</span>{name === 'Improvement lab' && pending > 0 && <span className="nav-count">{pending}</span>}</button>)}</nav>
+      <nav className="nav" aria-label="Main navigation">{SECTIONS.map(([name, Icon]) => <button key={name} className={view === name ? 'active' : ''} onClick={() => { setView(name); setError(''); }} aria-label={name} aria-current={view === name ? 'page' : undefined}><Icon size={17} /><span>{name}</span>{name === 'Improvement lab' && pending > 0 && <span className="nav-count">{pending}</span>}{name === 'Research pilot' && waiting > 0 && <span className="nav-count">{waiting}</span>}</button>)}</nav>
       <div className="side-bottom">
         <div className="engine-status"><i className={`dot ${state.frozen.active ? 'red' : ''}`} />{state.frozen.active ? 'Workspace frozen' : state.settings.autopilotEnabled ? 'Autopilot running' : 'Economic engine online'}<p>Cycle {state.tick} · day {state.day}</p></div>
         <div className="profile"><span className="avatar">{(user.name || user.email || 'U').slice(0, 2).toUpperCase()}</span><div>{user.name || user.email}<small>{user.email}</small></div><button className="icon-btn" aria-label="Sign out" onClick={onSignOut}><LogOut size={14} /></button></div>
@@ -73,7 +76,7 @@ export default function Workspace({ user, org, onSignOut }) {
           : <div className="notice"><FlaskConical size={15} /><span><strong>Sandbox mode.</strong> Funds, workloads, and performance are simulated. No live assets are connected.</span><span className="notice-tag">SAFE TO EXPLORE</span></div>}
         {error && !modal && <div className="error" role="alert">{error}<button className="icon-btn" aria-label="Dismiss error" onClick={() => setError('')}>×</button></div>}
         <Page {...ctx} />
-        <footer className="footer"><span><ShieldCheck size={11} />Policy-enforced economics · Simulation only · Ledger {state.summary.ledgerBalanced ? 'balanced' : 'OUT OF BALANCE'}</span><span>Autonomix / v1.0</span></footer>
+        <footer className="footer"><span><ShieldCheck size={11} />Policy-enforced economics · Simulation only · Ledger {state.summary.ledgerBalanced ? 'balanced' : 'OUT OF BALANCE'}</span><span>Autonomix / v1.1</span></footer>
       </div>
     </main>
     {toast && <div className="toast" role="status">{toast}</div>}
@@ -85,6 +88,6 @@ export default function Workspace({ user, org, onSignOut }) {
     ]} onSubmit={body => submitModal('agents', body, 'Agent created with a capped sandbox budget.')} />}
     {modal?.kind === 'freeze' && <FormModal {...modalProps} title="Emergency stop" description="Freezing blocks every new intent immediately, including queued ones at dispatch. Reconciliation of in-flight outcomes continues. Only an owner can release the freeze." submitLabel="Freeze workspace" fields={[{ name: 'reason', label: 'Reason', maxLength: 200, placeholder: 'e.g. Suspected provider incident' }]} onSubmit={body => submitModal('freeze', body, 'Workspace frozen.')} />}
     {modal?.kind === 'unfreeze' && <FormModal {...modalProps} title="Release freeze" description="Confirm the incident is resolved and in-flight outcomes are reconciled. The reason is recorded in the audit chain." submitLabel="Release freeze" fields={[{ name: 'reason', label: 'Recovery reason', maxLength: 200 }]} onSubmit={body => submitModal('unfreeze', body, 'Freeze released.')} />}
-    {modal && V.renderModal(modal, { ...ctx, modalProps, submitModal })}
+    {modal && (modal.kind.startsWith('job-') || modal.kind === 'pilot-policy' ? renderPilotModal(modal, { ...ctx, modalProps, submitModal }) : V.renderModal(modal, { ...ctx, modalProps, submitModal }))}
   </div>;
 }

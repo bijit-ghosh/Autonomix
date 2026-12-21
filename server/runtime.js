@@ -3,10 +3,14 @@
 // A crash between dispatch and record leaves the intent "dispatched"; recovery marks it
 // unknown and keeps the reservation until reconciliation. Nothing is blindly retried.
 import { createSimMarketAdapter } from '../adapters/execution/sim-market.js';
+import { createSimWriterAdapter } from '../adapters/research/sim-writer.js';
 
 const SYSTEM = { kind: 'system', id: 'scheduler', label: 'scheduler' };
 
-export function createRuntime({ store, adapter = createSimMarketAdapter(), log = () => {} }) {
+export function createRuntime({ store, adapter = createSimMarketAdapter(), simWriter = createSimWriterAdapter(), liveWriter = null, log = () => {} }) {
+  const adapters = new Map([[adapter.name, adapter], [simWriter.name, simWriter]]);
+  if (liveWriter) adapters.set(liveWriter.name, liveWriter);
+  const adapterFor = intent => adapters.get(intent.adapter) || adapter;
   const locks = new Map();
   const stats = { cycles: 0, intentsDispatched: 0, outcomes: { succeeded: 0, rejected: 0, unknown: 0 }, reconciled: 0, adapterErrors: 0, autopilotRuns: 0 };
   let timer = null;
@@ -22,10 +26,11 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), log =
 
   async function callAdapter(fn, intent) {
     let timeout;
+    const target = adapterFor(intent);
     try {
       return await Promise.race([
-        adapter[fn](intent),
-        new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('adapter timeout')), adapter.timeoutMs || 5000); }),
+        target[fn](intent),
+        new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('adapter timeout')), target.timeoutMs || 5000); }),
       ]);
     } catch (error) {
       stats.adapterErrors++;
@@ -63,6 +68,31 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), log =
     return pending.length;
   }
 
+  /** Which writer a job would use right now: live only when the server configured one AND the owner permitted it. */
+  function researchWriter(orgId) {
+    const allowed = store.raw(orgId).pilot?.liveProviderAllowed === true;
+    return liveWriter && allowed ? liveWriter : simWriter;
+  }
+
+  /** Runs one production attempt for a funded research job through the durable intent protocol. */
+  function runJob(orgId, jobId, actor) {
+    return withLock(orgId, async () => {
+      const writer = researchWriter(orgId);
+      let state = store.dispatch(orgId, 'startJob', { jobId, adapter: writer.name, live: writer.live }, actor);
+      const intentId = state.lastJobIntent;
+      state = store.dispatch(orgId, 'dispatch', { intentId }, actor);
+      const intent = state.intents.find(i => i.id === intentId);
+      if (intent.status === 'dispatched') {
+        stats.intentsDispatched++;
+        const result = await callAdapter('execute', intent);
+        stats.outcomes[result.outcome] = (stats.outcomes[result.outcome] || 0) + 1;
+        stats.research = (stats.research || 0) + 1;
+        store.dispatch(orgId, 'record', { intentId, result }, actor);
+      }
+      return store.get(orgId);
+    });
+  }
+
   function reconcile(orgId, actor = SYSTEM) {
     return withLock(orgId, async () => { await reconcileUnlocked(orgId, actor); store.dispatch(orgId, 'closeCycle', {}, actor); return store.get(orgId); });
   }
@@ -93,7 +123,8 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), log =
   }
 
   return {
-    adapter, stats, runCycle, reconcile, recover,
+    adapter, stats, runCycle, runJob, reconcile, recover, liveResearchConfigured: Boolean(liveWriter),
+    research: orgId => { const w = researchWriter(orgId); return { writer: w.name, live: w.live, liveConfigured: Boolean(liveWriter), model: liveWriter?.model || null }; },
     start(intervalMs = 1000) { if (!timer) { timer = setInterval(() => { tick().catch(() => {}); }, intervalMs); timer.unref?.(); } },
     stop() { clearInterval(timer); timer = null; },
     idle: () => Promise.all([...locks.values()]),
