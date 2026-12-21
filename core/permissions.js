@@ -1,0 +1,32 @@
+// Role-based permissions. Agents are never principals for governance actions.
+export const ROLES = Object.freeze(['viewer', 'auditor', 'operator', 'owner']);
+
+const RANK = { viewer: 0, auditor: 1, operator: 2, owner: 3 };
+
+export const ACTION_ROLES = Object.freeze({
+  // Execution and day-to-day operations
+  plan: 'operator', dispatch: 'operator', record: 'operator', reconcile: 'operator', closeCycle: 'operator',
+  pause: 'operator', resume: 'operator', freeze: 'operator',
+  evaluateProposal: 'operator', approve: 'operator', reject: 'operator', rollback: 'operator', propose: 'operator',
+  // Capital, policy and permission authority
+  create: 'owner', settings: 'owner', unfreeze: 'owner', fund: 'owner', allocate: 'owner', withdraw: 'owner',
+  issueGrant: 'owner', revokeGrant: 'owner', reverse: 'owner', adjust: 'owner',
+  createContract: 'owner', acceptContract: 'owner', disputeContract: 'owner',
+});
+
+// Actions the background scheduler may run on its own; it never touches capital, policy or grants.
+const SYSTEM_ACTIONS = new Set(['plan', 'dispatch', 'record', 'reconcile', 'closeCycle']);
+
+export function hasRole(role, minimum) {
+  return role in RANK && RANK[role] >= RANK[minimum];
+}
+
+export function authorizeAction(actor, action) {
+  const minimum = ACTION_ROLES[action];
+  if (!minimum) return { ok: false, status: 404, reason: 'Unknown action.' };
+  if (!actor || typeof actor !== 'object') return { ok: false, status: 401, reason: 'An authenticated actor is required.' };
+  if (actor.kind === 'agent') return { ok: false, status: 403, reason: 'Agents cannot perform control-plane actions.' };
+  if (actor.kind === 'system') return SYSTEM_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'The scheduler cannot perform this action.' };
+  if (actor.kind !== 'user' || !hasRole(actor.role, minimum)) return { ok: false, status: 403, reason: `This action requires the ${minimum} role.` };
+  return { ok: true };
+}

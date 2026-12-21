@@ -1,14 +1,300 @@
+// SQLite persistence adapter: identities, sessions, API keys, per-organization workspace
+// snapshots, an append-only hash-chained journal and audit log, and schema migrations.
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { createEconomy } from '../../core/economy.js';
-const { seedState, mutate, present } = createEconomy({ now: () => new Date().toISOString(), id: randomUUID });
-export function createStore(path = 'data/autonomix.sqlite') {
-  if(path!==':memory:') mkdirSync(dirname(path),{recursive:true});
-  const db=new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL)');
-  if(!db.prepare('SELECT id FROM state WHERE id=1').get()) db.prepare('INSERT INTO state (id,body) VALUES (1,?)').run(JSON.stringify(seedState()));
-  const read=()=>JSON.parse(db.prepare('SELECT body FROM state WHERE id=1').get().body);
-  return { get:()=>present(read()), dispatch(action,payload) { db.exec('BEGIN IMMEDIATE'); try { const next=mutate(read(),action,payload); db.prepare('UPDATE state SET body=? WHERE id=1').run(JSON.stringify(next)); db.exec('COMMIT'); return present(next); } catch(error) { db.exec('ROLLBACK'); throw error; } }, close:()=>db.close() };
+import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createEngine, DomainError } from '../../core/engine.js';
+import { ROLES } from '../../core/permissions.js';
+import { canonical, rebuildBalances } from '../../core/ledger.js';
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const GENESIS = '0'.repeat(64);
+const sha256 = text => createHash('sha256').update(text).digest('hex');
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
+
+export function hashPassword(password) {
+  const salt = randomBytes(16).toString('base64url');
+  const hash = scryptSync(password, salt, 64).toString('base64url');
+  return `scrypt$${salt}$${hash}`;
+}
+export function checkPassword(password, stored) {
+  const [scheme, salt, hash] = String(stored).split('$');
+  if (scheme !== 'scrypt' || !salt || !hash) return false;
+  const expected = Buffer.from(hash, 'base64url');
+  const actual = scryptSync(password, salt, expected.length);
+  return timingSafeEqual(expected, actual);
+}
+function validPassword(password) {
+  if (typeof password !== 'string' || password.length < 10 || password.length > 200) throw new DomainError('Password must contain 10–200 characters.');
+  return password;
+}
+function validEmail(email) {
+  const v = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!EMAIL.test(v)) throw new DomainError('A valid email address is required.');
+  return v;
+}
+
+const MIGRATIONS = [
+  // v1 is the original single-row snapshot table; kept so older databases open.
+  db => db.exec('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL)'),
+  db => db.exec(`
+    CREATE TABLE orgs (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE users (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL, password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE api_keys (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), name TEXT NOT NULL, role TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT);
+    CREATE TABLE workspaces (org_id TEXT PRIMARY KEY REFERENCES orgs(id), body TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE journal (org_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, agent_id TEXT, body TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (org_id, seq));
+    CREATE UNIQUE INDEX journal_id ON journal(org_id, id);
+    CREATE TABLE audit (org_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL, type TEXT NOT NULL, actor TEXT, body TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (org_id, seq));
+    CREATE TRIGGER journal_append_only_u BEFORE UPDATE ON journal BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
+    CREATE TRIGGER journal_append_only_d BEFORE DELETE ON journal BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
+    CREATE TRIGGER audit_append_only_u BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+    CREATE TRIGGER audit_append_only_d BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+  `),
+];
+
+export function createStore(path = 'data/autonomix.sqlite', { now = () => new Date().toISOString(), id = randomUUID } = {}) {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+  const applied = new Set(db.prepare('SELECT version FROM schema_migrations').all().map(r => r.version));
+  MIGRATIONS.forEach((migrate, index) => {
+    const version = index + 1;
+    if (applied.has(version)) return;
+    db.exec('BEGIN IMMEDIATE');
+    try { migrate(db); db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(version, now()); db.exec('COMMIT'); }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
+
+  const engine = createEngine({ now, id });
+  const q = {
+    userCount: db.prepare('SELECT COUNT(*) AS n FROM users'),
+    userByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
+    userById: db.prepare('SELECT * FROM users WHERE id = ?'),
+    usersByOrg: db.prepare('SELECT id, email, name, role, disabled, created_at FROM users WHERE org_id = ? ORDER BY created_at'),
+    insertOrg: db.prepare('INSERT INTO orgs (id, name, created_at) VALUES (?, ?, ?)'),
+    orgById: db.prepare('SELECT * FROM orgs WHERE id = ?'),
+    orgIds: db.prepare('SELECT org_id FROM workspaces'),
+    insertUser: db.prepare('INSERT INTO users (id, org_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    setRole: db.prepare('UPDATE users SET role = ? WHERE id = ? AND org_id = ?'),
+    setDisabled: db.prepare('UPDATE users SET disabled = ? WHERE id = ? AND org_id = ?'),
+    setPassword: db.prepare('UPDATE users SET password_hash = ? WHERE id = ?'),
+    insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'),
+    session: db.prepare('SELECT s.expires_at, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'),
+    deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
+    deleteUserSessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
+    purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at < ?'),
+    insertKey: db.prepare('INSERT INTO api_keys (id, org_id, name, role, key_hash, prefix, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    keyByHash: db.prepare('SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL'),
+    keysByOrg: db.prepare('SELECT id, name, role, prefix, created_by, created_at, revoked_at FROM api_keys WHERE org_id = ? ORDER BY created_at DESC'),
+    revokeKey: db.prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL'),
+    workspace: db.prepare('SELECT body FROM workspaces WHERE org_id = ?'),
+    insertWorkspace: db.prepare('INSERT INTO workspaces (org_id, body, updated_at) VALUES (?, ?, ?)'),
+    updateWorkspace: db.prepare('UPDATE workspaces SET body = ?, updated_at = ? WHERE org_id = ?'),
+    journalHead: db.prepare('SELECT hash FROM journal WHERE org_id = ? ORDER BY seq DESC LIMIT 1'),
+    auditHead: db.prepare('SELECT hash FROM audit WHERE org_id = ? ORDER BY seq DESC LIMIT 1'),
+    insertJournal: db.prepare('INSERT INTO journal (org_id, seq, id, at, kind, agent_id, body, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    insertAudit: db.prepare('INSERT INTO audit (org_id, seq, id, at, type, actor, body, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    journalPage: db.prepare('SELECT body, hash FROM journal WHERE org_id = ? ORDER BY seq DESC LIMIT ? OFFSET ?'),
+    journalAgentPage: db.prepare('SELECT body, hash FROM journal WHERE org_id = ? AND agent_id = ? ORDER BY seq DESC LIMIT ? OFFSET ?'),
+    journalById: db.prepare('SELECT body FROM journal WHERE org_id = ? AND id = ?'),
+    journalAll: db.prepare('SELECT body, prev_hash, hash FROM journal WHERE org_id = ? ORDER BY seq'),
+    auditPage: db.prepare('SELECT body, hash FROM audit WHERE org_id = ? ORDER BY seq DESC LIMIT ? OFFSET ?'),
+    auditAll: db.prepare('SELECT body, prev_hash, hash FROM audit WHERE org_id = ? ORDER BY seq'),
+    legacy: db.prepare('SELECT body FROM state WHERE id = 1'),
+  };
+
+  function tx(fn) {
+    db.exec('BEGIN IMMEDIATE');
+    try { const result = fn(); db.exec('COMMIT'); return result; }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+
+  function appendRecords(orgId, journal, audit) {
+    let head = q.journalHead.get(orgId)?.hash || GENESIS;
+    for (const entry of journal) {
+      const hash = sha256(head + canonical(entry));
+      q.insertJournal.run(orgId, entry.seq, entry.id, entry.at, entry.kind, entry.agentId, JSON.stringify(entry), head, hash);
+      head = hash;
+    }
+    let ahead = q.auditHead.get(orgId)?.hash || GENESIS;
+    for (const record of audit) {
+      const hash = sha256(ahead + canonical(record));
+      q.insertAudit.run(orgId, record.seq, record.id, record.createdAt, record.type, record.actor || null, JSON.stringify(record), ahead, hash);
+      ahead = hash;
+    }
+  }
+
+  function readState(orgId) {
+    const row = q.workspace.get(orgId);
+    if (!row) throw new DomainError('Workspace not found.', 404);
+    return JSON.parse(row.body);
+  }
+
+  function publicUser(u) { return u && { id: u.id, orgId: u.org_id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled }; }
+
+  // A v1 single-snapshot sandbox is preserved untouched in its legacy table; the first
+  // organization starts from a fresh journaled workspace and records that the archive exists.
+  function legacyInitialization(workspaceName) {
+    const init = engine.initialize({ workspaceName });
+    let legacy = null;
+    try { legacy = q.legacy.get(); } catch { /* table absent */ }
+    if (legacy) {
+      const last = init.audit.at(-1);
+      init.audit.push({ id: id(), seq: last.seq + 1, type: 'system', message: 'A v1 sandbox snapshot was found and archived unchanged in the legacy state table; it was not imported because it has no double-entry journal.', actor: 'migration', createdAt: now() });
+      init.state.chain.audit = last.seq + 1;
+    }
+    return init;
+  }
+
+  const store = {
+    engine,
+    // ---- identity -----------------------------------------------------------
+    needsSetup: () => q.userCount.get().n === 0,
+    setupOwner({ email, password, name, orgName }) {
+      const e = validEmail(email); validPassword(password);
+      const displayName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : e.split('@')[0];
+      const org = typeof orgName === 'string' && orgName.trim() ? orgName.trim().slice(0, 80) : 'Autonomix workspace';
+      return tx(() => {
+        if (q.userCount.get().n !== 0) throw new DomainError('Setup has already been completed.', 409);
+        const orgId = id(), userId = id(), at = now();
+        q.insertOrg.run(orgId, org, at);
+        q.insertUser.run(userId, orgId, e, displayName, 'owner', hashPassword(password), at);
+        const init = legacyInitialization(org);
+        q.insertWorkspace.run(orgId, JSON.stringify(init.state), at);
+        appendRecords(orgId, init.journal, init.audit);
+        return publicUser(q.userById.get(userId));
+      });
+    },
+    createOrganization({ orgName, email, password, name }) {
+      const e = validEmail(email); validPassword(password);
+      return tx(() => {
+        if (q.userByEmail.get(e)) throw new DomainError('That email is already registered.', 409);
+        const orgId = id(), userId = id(), at = now();
+        const org = typeof orgName === 'string' && orgName.trim() ? orgName.trim().slice(0, 80) : 'Workspace';
+        q.insertOrg.run(orgId, org, at);
+        q.insertUser.run(userId, orgId, e, typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : e.split('@')[0], 'owner', hashPassword(password), at);
+        const init = engine.initialize({ workspaceName: org });
+        q.insertWorkspace.run(orgId, JSON.stringify(init.state), at);
+        appendRecords(orgId, init.journal, init.audit);
+        return publicUser(q.userById.get(userId));
+      });
+    },
+    authenticate(email, password) {
+      const u = typeof email === 'string' ? q.userByEmail.get(email.trim().toLowerCase()) : null;
+      // Hash even for unknown users to keep response timing uniform.
+      const ok = checkPassword(typeof password === 'string' ? password : '', u?.password_hash || 'scrypt$c2FsdHNhbHRzYWx0$' + 'A'.repeat(86));
+      return u && ok && !u.disabled ? publicUser(u) : null;
+    },
+    createSession(userId) {
+      const token = randomBytes(32).toString('base64url');
+      q.purgeSessions.run(Date.now());
+      q.insertSession.run(sha256(token), userId, Date.now() + SESSION_TTL_MS, now());
+      return { token, expiresAt: Date.now() + SESSION_TTL_MS };
+    },
+    sessionUser(token) {
+      if (typeof token !== 'string' || !token) return null;
+      const row = q.session.get(sha256(token));
+      if (!row || row.expires_at < Date.now() || row.disabled) return null;
+      return publicUser(row);
+    },
+    deleteSession(token) { if (token) q.deleteSession.run(sha256(token)); },
+    listUsers: orgId => q.usersByOrg.all(orgId).map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled, createdAt: u.created_at })),
+    createUser(orgId, { email, name, role }) {
+      const e = validEmail(email);
+      if (!ROLES.includes(role)) throw new DomainError(`Role must be one of: ${ROLES.join(', ')}.`);
+      if (q.userByEmail.get(e)) throw new DomainError('That email is already registered.', 409);
+      const temporaryPassword = randomBytes(12).toString('base64url');
+      const userId = id();
+      q.insertUser.run(userId, orgId, e, typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : e.split('@')[0], role, hashPassword(temporaryPassword), now());
+      return { user: publicUser(q.userById.get(userId)), temporaryPassword };
+    },
+    updateUser(orgId, userId, { role, disabled }, actingUserId) {
+      const u = q.userById.get(userId);
+      if (!u || u.org_id !== orgId) throw new DomainError('User not found.', 404);
+      if (userId === actingUserId) throw new DomainError('You cannot change your own role or access.', 409);
+      return tx(() => {
+        if (role !== undefined) { if (!ROLES.includes(role)) throw new DomainError(`Role must be one of: ${ROLES.join(', ')}.`); q.setRole.run(role, userId, orgId); }
+        if (disabled !== undefined) { q.setDisabled.run(disabled ? 1 : 0, userId, orgId); if (disabled) q.deleteUserSessions.run(userId); }
+        const owners = q.usersByOrg.all(orgId).filter(x => x.role === 'owner' && !x.disabled).length;
+        if (!owners) throw new DomainError('An organization must keep at least one active owner.', 409);
+        return publicUser(q.userById.get(userId));
+      });
+    },
+    changePassword(userId, current, next) {
+      const u = q.userById.get(userId);
+      if (!u || !checkPassword(typeof current === 'string' ? current : '', u.password_hash)) throw new DomainError('Current password is incorrect.', 403);
+      q.setPassword.run(hashPassword(validPassword(next)), userId);
+      q.deleteUserSessions.run(userId);
+    },
+    createApiKey(orgId, { name, role }, createdBy) {
+      const label = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : '';
+      if (!label) throw new DomainError('API key name is required.');
+      if (!['viewer', 'auditor', 'operator'].includes(role)) throw new DomainError('API keys may be viewer, auditor or operator; owner authority requires an interactive user.');
+      const key = `axk_${randomBytes(24).toString('base64url')}`;
+      const keyId = id();
+      q.insertKey.run(keyId, orgId, label, role, sha256(key), key.slice(0, 10), createdBy, now());
+      return { key, id: keyId, name: label, role };
+    },
+    apiKeyPrincipal(key) {
+      const row = typeof key === 'string' && key.startsWith('axk_') ? q.keyByHash.get(sha256(key)) : null;
+      return row ? { id: `key:${row.id}`, orgId: row.org_id, email: null, name: `API key ${row.name}`, role: row.role, apiKey: true } : null;
+    },
+    listApiKeys: orgId => q.keysByOrg.all(orgId),
+    revokeApiKey(orgId, keyId) { if (!q.revokeKey.run(now(), keyId, orgId).changes) throw new DomainError('API key not found or already revoked.', 404); },
+    org: orgId => q.orgById.get(orgId),
+
+    // ---- workspace ----------------------------------------------------------
+    orgIds: () => q.orgIds.all().map(r => r.org_id),
+    raw: orgId => readState(orgId),
+    get: orgId => engine.present(readState(orgId)),
+    dispatch(orgId, action, payload = {}, actor) {
+      return tx(() => {
+        let input = payload;
+        if (action === 'reverse') {
+          const row = q.journalById.get(orgId, payload?.entryId);
+          input = { entry: row ? JSON.parse(row.body) : null };
+        }
+        const result = engine.mutate(readState(orgId), action, input, actor);
+        q.updateWorkspace.run(JSON.stringify(result.state), now(), orgId);
+        appendRecords(orgId, result.journal, result.audit);
+        return result.state;
+      });
+    },
+    journal(orgId, { limit = 100, offset = 0, agentId } = {}) {
+      const rows = agentId ? q.journalAgentPage.all(orgId, agentId, limit, offset) : q.journalPage.all(orgId, limit, offset);
+      return rows.map(r => ({ ...JSON.parse(r.body), hash: r.hash }));
+    },
+    journalAll: orgId => q.journalAll.all(orgId).map(r => ({ ...JSON.parse(r.body), hash: r.hash })),
+    audit(orgId, { limit = 100, offset = 0 } = {}) { return q.auditPage.all(orgId, limit, offset).map(r => ({ ...JSON.parse(r.body), hash: r.hash })); },
+    auditAll: orgId => q.auditAll.all(orgId).map(r => ({ ...JSON.parse(r.body), hash: r.hash })),
+    verify(orgId) {
+      const check = rows => {
+        let head = GENESIS, count = 0;
+        for (const row of rows) {
+          count++;
+          const body = JSON.parse(row.body);
+          if (row.prev_hash !== head || sha256(head + canonical(body)) !== row.hash) return { ok: false, count, brokenAtSeq: body.seq, head };
+          head = row.hash;
+        }
+        return { ok: true, count, head };
+      };
+      const journalRows = q.journalAll.all(orgId);
+      const journal = check(journalRows);
+      const audit = check(q.auditAll.all(orgId));
+      const state = readState(orgId);
+      let balances = { ok: false };
+      try {
+        const rebuilt = rebuildBalances(journalRows.map(r => JSON.parse(r.body)));
+        balances = { ok: canonical(rebuilt) === canonical(state.balances), accounts: Object.keys(rebuilt).length };
+      } catch (error) { balances = { ok: false, error: error.message }; }
+      const sequence = { ok: journal.count === state.chain.journal && audit.count === state.chain.audit };
+      return { ok: journal.ok && audit.ok && balances.ok && sequence.ok, journal, audit, balances, sequence, checkedAt: now(), note: 'Hash chains detect modification relative to this database; anchor the head hashes externally to detect wholesale rewrites.' };
+    },
+    backup(destination) { db.exec(`VACUUM INTO '${String(destination).replaceAll("'", "''")}'`); },
+    ping() { return db.prepare('SELECT 1 AS ok').get().ok === 1; },
+    close: () => db.close(),
+  };
+  return store;
 }
