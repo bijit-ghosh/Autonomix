@@ -1,6 +1,6 @@
 import express from 'express';
 import { resolve, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createStore } from './store.js';
@@ -9,7 +9,8 @@ import { hasRole } from '../core/permissions.js';
 import { runBenchmark } from '../core/evaluation.js';
 import { SCENARIOS } from '../core/market.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
+const WEBHOOK_TOLERANCE_SEC = 300;
 const COOKIE = 'ax_session';
 
 function parseCookies(header = '') {
@@ -34,7 +35,7 @@ const csvCell = v => { const s = v === null || v === undefined ? '' : String(v);
 
 export function createApp({ store = createStore(':memory:'), runtime, serveStatic = false, log = () => {}, config = {} } = {}) {
   const rt = runtime || createRuntime({ store, log });
-  const cfg = { secureCookies: false, allowSignup: false, metricsToken: '', loginMax: 10, apiMax: 600, ...config };
+  const cfg = { secureCookies: false, allowSignup: false, metricsToken: '', loginMax: 10, apiMax: 600, paymentWebhookSecret: '', ...config };
   const app = express();
   app.disable('x-powered-by');
   if (cfg.trustProxy) app.set('trust proxy', cfg.trustProxy);
@@ -66,7 +67,8 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
     if (!r.allowed) { res.set('Retry-After', String(r.retryAfter)); return res.status(429).json({ error: 'Too many requests. Slow down and retry.' }); }
     next();
   });
-  app.use(express.json({ limit: '32kb' }));
+  // The raw body is kept for webhook signature checks.
+  app.use(express.json({ limit: '32kb', verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/webhooks/')) req.rawBody = buf.toString('utf8'); } }));
 
   // Browser writes must be same-origin. API-key clients send no Origin header.
   app.use('/api', (req, res, next) => {
@@ -117,8 +119,13 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
     const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : '';
     const r = loginLimit(`${req.ip}|${email}`);
     if (!r.allowed) { res.set('Retry-After', String(r.retryAfter)); return res.status(429).json({ error: 'Too many sign-in attempts. Try again shortly.' }); }
-    const user = store.authenticate(req.body?.email, req.body?.password);
-    if (!user) { log('warn', 'login_failed', { ip: req.ip }); return res.status(401).json({ error: 'Email or password is incorrect.' }); }
+    const result = store.authenticate(req.body?.email, req.body?.password, req.body?.code);
+    if (!result) { log('warn', 'login_failed', { ip: req.ip }); return res.status(401).json({ error: 'Email or password is incorrect.' }); }
+    if (result.needsCode) {
+      if (result.invalid) log('warn', 'login_code_failed', { ip: req.ip });
+      return res.status(401).json({ error: result.invalid ? 'That authentication code is not valid.' : 'Enter the code from your authenticator app.', needsCode: true });
+    }
+    const user = result.user;
     const session = store.createSession(user.id);
     setCookie(res, session.token, session.expiresAt - Date.now());
     res.json({ user });
@@ -130,12 +137,93 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
     res.clearCookie(COOKIE, { path: '/' }); res.json({ ok: true });
   }));
 
+  // Two-factor sign-in (authenticator app codes). API keys have no interactive sign-in.
+  const interactive = (req, res, next) => req.principal.apiKey ? res.status(403).json({ error: 'API keys cannot change sign-in settings.' }) : next();
+  app.post('/api/auth/2fa/setup', need('viewer'), interactive, wrap((req, res) => res.json(store.beginTwoFactor(req.principal.id))));
+  app.post('/api/auth/2fa/enable', need('viewer'), interactive, wrap((req, res) => { const user = store.enableTwoFactor(req.principal.id, req.body?.code); log('info', 'two_factor_enabled', { user: user.id }); res.json({ user }); }));
+  app.post('/api/auth/2fa/disable', need('viewer'), interactive, wrap((req, res) => { const user = store.disableTwoFactor(req.principal.id, req.body?.password, req.body?.code); log('warn', 'two_factor_disabled', { user: user.id }); res.json({ user }); }));
+
+  // ---- customer link (public, token-authorised) ------------------------------------
+  // A link names one job in one organization and lets its customer pay (sandbox), read the delivered
+  // report and accept or dispute it. Nothing else. Tokens are 192-bit random values.
+  function portalJob(req) {
+    const [orgId, token] = String(req.params.token || '').split('.');
+    const notFound = () => Object.assign(new Error('This link is not valid.'), { status: 404 });
+    if (!orgId || !token || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) throw notFound();
+    let state;
+    try { state = store.raw(orgId); } catch { throw notFound(); }
+    const job = (state.jobs || []).find(j => j.portal?.token && j.portal.token.length === token.length && timingSafeEqual(Buffer.from(j.portal.token), Buffer.from(token)));
+    if (!job) throw notFound();
+    return { orgId, job, state };
+  }
+  const customerActor = job => ({ kind: 'customer', id: `customer:${job.id}`, jobId: job.id, label: `${job.customer} (customer link)` });
+  const simulatedPayments = () => !cfg.paymentWebhookSecret;
+  function portalView(orgId, job) {
+    const visible = ['delivered', 'completed', 'refunded'].includes(job.status);
+    const v = job.report?.verification;
+    return {
+      organization: store.org(orgId)?.name || 'Autonomix', paymentMode: simulatedPayments() ? 'simulated' : 'provider',
+      job: { number: job.number, customer: job.customer, status: job.status, tier: job.brief.tier, question: job.brief.question, audience: job.brief.audience, sections: job.brief.sections,
+        price: job.quote.price, createdAt: job.createdAt, payment: job.payment || null, delivery: job.delivery || null,
+        report: visible && job.report?.markdown ? { markdown: job.report.markdown, simulated: !job.report.live, fingerprint: job.report.fingerprint, checksPassed: v ? v.checks.filter(c => c.passed).length : 0, checks: v ? v.checks.length : 0 } : null,
+        disputeReason: job.disputeReason || null },
+    };
+  }
+  app.get('/api/portal/:token', wrap((req, res) => { const { orgId, job } = portalJob(req); res.set('Cache-Control', 'no-store'); res.json(portalView(orgId, job)); }));
+  app.post('/api/portal/:token/pay', wrap((req, res) => {
+    const { orgId, job } = portalJob(req);
+    if (!simulatedPayments()) return res.status(409).json({ error: 'This deployment takes payment through its payment provider.' });
+    applyPayment({ id: `sim_evt_${job.id}`, data: { reference: `${orgId}.${job.id}`, paymentId: `SIM-PAY-${String(job.number).padStart(4, '0')}`, amount: job.quote.price, currency: 'USD' } }, 'simulated payments');
+    res.json(portalView(orgId, store.raw(orgId).jobs.find(j => j.id === job.id)));
+  }));
+  app.post('/api/portal/:token/accept', wrap((req, res) => {
+    const { orgId, job } = portalJob(req);
+    store.dispatch(orgId, 'customerAccept', { jobId: job.id }, customerActor(job));
+    res.json(portalView(orgId, store.raw(orgId).jobs.find(j => j.id === job.id)));
+  }));
+  app.post('/api/portal/:token/dispute', wrap((req, res) => {
+    const { orgId, job } = portalJob(req);
+    store.dispatch(orgId, 'customerDispute', { jobId: job.id, reason: req.body?.reason }, customerActor(job));
+    res.json(portalView(orgId, store.raw(orgId).jobs.find(j => j.id === job.id)));
+  }));
+
+  // ---- payment provider webhook ------------------------------------------------------
+  // Provider-neutral contract: header "Autonomix-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of `${t}.${body}`>"
+  // with the shared secret, and a body { id, type: "payment.succeeded", data: { reference: "<orgId>.<jobId>", paymentId, amount, currency: "USD" } }.
+  // A translator from a specific provider's events to this contract is deployment work (see docs/PAYMENTS.md).
+  function applyPayment(event, provider) {
+    const ref = String(event?.data?.reference || '');
+    const [orgId, jobId] = ref.split('.');
+    if (!orgId || !jobId) throw Object.assign(new Error('Payment reference must be "<organization>.<job>".'), { status: 400 });
+    if (event.data.currency !== 'USD') throw Object.assign(new Error('Only USD payments are supported.'), { status: 400 });
+    try { store.raw(orgId); } catch { throw Object.assign(new Error('Unknown organization in payment reference.'), { status: 404 }); }
+    store.dispatch(orgId, 'paymentReceived', { jobId, paymentRef: String(event.data.paymentId || ''), amount: event.data.amount, provider }, { kind: 'provider', id: 'payments', label: provider });
+    const first = typeof event.id === 'string' && event.id ? store.firstWebhookDelivery(provider, event.id.slice(0, 120), orgId) : true;
+    log('info', 'payment_received', { orgId, jobId, provider, duplicate: !first });
+    return first;
+  }
+  app.post('/api/webhooks/payments', wrap((req, res) => {
+    if (!cfg.paymentWebhookSecret) return res.status(404).json({ error: 'No payment provider is configured on this deployment.' });
+    const header = req.get('autonomix-signature') || '';
+    const parts = Object.fromEntries(header.split(',').map(p => p.trim().split('=')).filter(p => p.length === 2));
+    const t = Number(parts.t);
+    if (!Number.isInteger(t) || Math.abs(Date.now() / 1000 - t) > WEBHOOK_TOLERANCE_SEC || !/^[0-9a-f]{64}$/.test(parts.v1 || '')) return res.status(401).json({ error: 'Missing or expired signature.' });
+    const expected = createHmac('sha256', cfg.paymentWebhookSecret).update(`${t}.${req.rawBody ?? ''}`).digest('hex');
+    if (!timingSafeEqual(Buffer.from(expected), Buffer.from(parts.v1))) { log('warn', 'webhook_bad_signature', { ip: req.ip }); return res.status(401).json({ error: 'Signature does not match.' }); }
+    if (req.body?.type !== 'payment.succeeded') return res.json({ received: true, ignored: true });
+    const first = applyPayment(req.body, 'payment provider');
+    res.json({ received: true, duplicate: !first });
+  }));
+
   // ---- workspace ---------------------------------------------------------------
   const org = req => req.principal.orgId;
   // Report bodies can be large; the polled state carries only their metadata. Job routes serve the text.
-  const slim = state => ({ ...state, jobs: state.jobs.map(j => j.report ? { ...j, report: { ...j.report, markdown: undefined, hasText: Boolean(j.report.markdown) } } : j) });
-  const view = req => slim(store.get(org(req)));
-  const jobFull = req => { const job = store.get(org(req)).jobs.find(j => j.id === req.params.id); if (!job) throw Object.assign(new Error('Job not found.'), { status: 404 }); return job; };
+  // Customer link tokens are shown to operators and owners only: a viewer must not be able to act as the customer.
+  const linkFor = (req, j) => hasRole(req.principal.role, 'operator') && j.portal?.token ? `${org(req)}.${j.portal.token}` : null;
+  const shapeJob = (req, j) => ({ ...j, portal: j.portal ? { createdAt: j.portal.createdAt, link: linkFor(req, j) } : null });
+  const slim = (req, state) => ({ ...state, jobs: state.jobs.map(j => { const out = shapeJob(req, j); return j.report ? { ...out, report: { ...j.report, markdown: undefined, hasText: Boolean(j.report.markdown) } } : out; }) });
+  const view = req => slim(req, store.get(org(req)));
+  const jobFull = req => { const job = store.get(org(req)).jobs.find(j => j.id === req.params.id); if (!job) throw Object.assign(new Error('Job not found.'), { status: 404 }); return shapeJob(req, job); };
   const act = (role, action, payloadOf = req => req.body || {}) => [need(role), wrap((req, res) => { store.dispatch(org(req), action, payloadOf(req), actor(req)); res.json(view(req)); })];
 
   app.get('/api/state', need('viewer'), (req, res) => res.json(view(req)));
@@ -173,7 +261,21 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   app.post('/api/contracts/:id/accept', ...act('owner', 'acceptContract', req => ({ id: req.params.id })));
   app.post('/api/contracts/:id/dispute', ...act('owner', 'disputeContract', req => ({ id: req.params.id })));
   // ---- research-report pilot -------------------------------------------------------
-  app.get('/api/pilot', need('viewer'), (req, res) => { const v = view(req); res.json({ pilot: v.pilot, provider: rt.research(org(req)), tiers: v.tiers }); });
+  /** What still stands between this workspace and its first live, paid job. Computed, never self-reported. */
+  function readiness(req, v) {
+    const agent = v.agents.find(a => a.id === v.pilot.agentId);
+    const items = [
+      ['writer', 'Live report writer configured on the server', Boolean(rt.liveResearchConfigured), 'Set AUTONOMIX_RESEARCH_PROVIDER=claude and provider credentials on the host.'],
+      ['permit', 'Owner has permitted the live writer', v.pilot.liveProviderAllowed === true, 'Pilot policy → Permit the live provider.'],
+      ['rates', 'Rate sheet reviewed against current provider prices', Boolean(v.pilot.ratesReviewedAt), 'Pilot policy → save the rate sheet after checking the provider price list.'],
+      ['payments', 'Payment provider connected (signed webhook)', Boolean(cfg.paymentWebhookSecret), 'Set AUTONOMIX_PAYMENT_WEBHOOK_SECRET and point the provider at /api/webhooks/payments.'],
+      ['twofactor', 'Every owner protects sign-in with two-factor', store.ownersWithTwoFactor(org(req)) > 0 && store.listUsers(org(req)).filter(u => u.role === 'owner' && !u.disabled).every(u => u.twoFactor), 'Settings → Two-factor sign-in.'],
+      ['agent', 'Assigned agent meets the pilot tier', Boolean(agent) && agent.tier >= v.pilot.minTier, 'Earn and sign an autonomy grant, or adjust the pilot minimum tier.'],
+      ['firstLive', 'First live job accepted by a customer', v.jobs.some(j => j.status === 'completed' && j.report?.live), 'Run one Brief job end to end with the live writer.'],
+    ].map(([id, label, done, how]) => ({ id, label, done, how }));
+    return { items, done: items.filter(i => i.done).length, total: items.length };
+  }
+  app.get('/api/pilot', need('viewer'), (req, res) => { const v = view(req); res.json({ pilot: v.pilot, provider: rt.research(org(req)), tiers: v.tiers, readiness: readiness(req, v), payments: simulatedPayments() ? 'simulated' : 'provider' }); });
   app.post('/api/pilot/settings', ...act('owner', 'pilotSettings'));
   app.get('/api/jobs', need('viewer'), (req, res) => res.json(view(req).jobs));
   app.get('/api/jobs/:id', need('viewer'), wrap((req, res) => res.json(jobFull(req))));
@@ -182,7 +284,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
     if (!job.report?.markdown) throw Object.assign(new Error('No report is stored for this job.'), { status: 404 });
     res.type('text/markdown').attachment(`autonomix-job-${job.number}.md`).send(job.report.markdown);
   }));
-  app.post('/api/jobs', ...act('operator', 'createJob'));
+  app.post('/api/jobs', ...act('operator', 'createJob', req => ({ ...req.body, portalToken: randomBytes(24).toString('base64url') })));
   app.post('/api/jobs/:id/fund', ...act('operator', 'fundJob', req => ({ ...req.body, jobId: req.params.id })));
   app.post('/api/jobs/:id/produce', need('operator'), wrap(async (req, res) => { await rt.runJob(org(req), req.params.id, actor(req)); res.json(view(req)); }));
   app.post('/api/jobs/:id/approve', ...act('operator', 'approveDelivery', req => ({ jobId: req.params.id })));

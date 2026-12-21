@@ -1,22 +1,40 @@
-# Maturity assessment (v1.1, 2026-12-21)
+# Maturity assessment (v1.2, 2026-12-21)
 
-Scores rate how complete and verified each capability is **for its stated scope**. Scope matters: Autonomix 1.0 is a production-grade *simulation* control plane. Live funds and external effects are intentionally not connected (see `AGENTS.md`), so "live" columns stay at their prerequisite stage regardless of code quality.
+Two different questions get two different scores.
 
-| Capability | v0.1 | v1.0 (simulation scope) | Evidence | What remains for live operation |
-| --- | --- | --- | --- | --- |
-| Double-entry ledger | 2 | 10 | Balanced per-asset postings, reversals, rebuild = cached balances, append-only triggers, 300-cycle invariant test | Multi-currency FX policy; external statement reconciliation |
-| Reservations and durable intents | 0 | 10 | Reserve before dispatch, re-check at dispatch, idempotent outcome recording, crash recovery to *unknown* | Real adapter idempotency keys and provider lookups |
-| Unknown-outcome reconciliation | 0 | 10 | Timeouts → unknown, exposure held, breaker freeze above limit, reconcile endpoint and autopilot | Provider-specific settlement windows |
-| Compute-to-cash circuit breaker | 1 | 10 | Four states with hysteresis, tested thresholds, conserve routing, restricted cool-down | Metered real pricing |
-| Progressive autonomy | 3 | 10 | Evaluator wired; owner-signed, one-tier, version/policy-bound, expiring, revocable grants; demotion | Live evidence ingestion (T2+ correctly unreachable in simulation) |
-| Governed improvement | 2 | 10 | Held-out evaluation, approval gate, canary, automatic + manual rollback | Real code/prompt candidates in isolated sandboxes |
-| Identity, roles, tenancy | 0 | 10 | Sessions, scrypt, RBAC, API keys, org isolation tests, rate limits, CSP | SSO/SAML, MFA |
-| Audit and evidence | 2 | 10 | Hash-chained journal + audit, tamper-detection test, CSV/JSON export | External anchoring of head hashes |
-| Benchmarks and shocks | 1 | 10 | Deterministic cohort runner, six scenarios, survival/drawdown metrics | Long-horizon live cohorts |
-| Escrow / delegation | 0 | 9 | Escrow lock, accept/dispute/expiry, internal-transfer accounting | Agent-initiated contracts require T3 live evidence |
-| Truthfulness gate for outbound claims | 0 | 6 | v1.1: every research deliverable passes structure, citation, provenance, cited-figure and no-guarantee checks, then human review, before delivery | Fact checking of findings; the same gate on any automated customer messaging |
-| Research-report pilot (first paid workflow) | — | 8 | v1.1: quote → held prepayment → reservation → production → checks → review → acceptance/refund, with full cost including review time; live writer tested against a mocked API | A real payment connector, durable provider lookups, and a measured live cohort |
-| Operations | 2 | 9 | Docker, compose, Render blueprint, readiness, metrics, logs, backups, migrations, graceful shutdown | Managed DB for horizontal scale; external alerting |
-| Test coverage | 5 | 10 | 72 unit/API + 12 browser tests, CI with audit and container build | — |
+1. **Platform maturity:** how complete and verified each capability is for its stated scope (simulation plus one opt-in live workflow). Code and tests can move this.
+2. **Live commercial readiness:** whether real customers can pay real money for live work today. This is gated by things code cannot settle: measured live usage, a connected payment provider, and the legal, custody and security decisions in [launch readiness](LAUNCH_READINESS.md). `AGENTS.md` forbids connecting live funds as a side effect of engineering work, so this score stays below 10 until those are done.
 
-**Overall:** the simulation platform is feature-complete against the ten-capability plan. v1.1 adds the first paid workflow and raises the truthfulness gate to 6: deliverables are checked and reviewed, but findings are not fact-checked and no automated customer messaging exists. The live writer has been exercised only against a mocked API in this environment; no real API calls were made. Live commercial readiness is gated by non-code decisions — legal ownership, custody, jurisdiction, and an independent security review — listed in [launch readiness](LAUNCH_READINESS.md).
+## Platform maturity
+
+| Capability | v0.1 | v1.1 | v1.2 | Evidence | What remains |
+| --- | --- | --- | --- | --- | --- |
+| Double-entry ledger | 2 | 10 | 10 | Balanced per-asset postings, reversals, rebuild = cached balances, append-only triggers, invariant tests | Multi-currency; bank statement matching |
+| Reservations and durable intents | 0 | 10 | 10 | Reserve before dispatch, re-check at dispatch, idempotent recording; v1.2 saves every finished provider result before recording it | — |
+| Unknown-outcome reconciliation | 0 | 10 | 10 | Timeouts → unknown, exposure held; v1.2 recovers a finished call after a crash from the saved result (tested) | Provider-specific settlement windows |
+| Compute-to-cash circuit breaker | 1 | 10 | 10 | Four states with hysteresis, tested thresholds | Metered real pricing over time |
+| Progressive autonomy | 3 | 10 | 10 | Owner-signed, one-tier, version-bound, expiring, revocable grants | Live evidence (T2+ correctly unreachable in simulation) |
+| Governed improvement | 2 | 10 | 10 | Held-out evaluation, approval gate, canary, rollback | Real code/prompt candidates in isolated sandboxes |
+| Identity, roles, tenancy | 0 | 9 | 10 | Sessions, scrypt, RBAC, API keys, org isolation; v1.2 two-factor sign-in (RFC 6238 codes, single use, tested against reference values) | Single sign-on (SAML/OIDC) for large enterprises |
+| Audit and evidence | 2 | 10 | 10 | Hash-chained journal and audit, tamper detection, exports | External anchoring of head hashes |
+| Truthfulness gate | 0 | 6 | 7 | Nine checks before delivery including provenance and, new in v1.2, quoted support for every source; human review | Fact checking of findings; the same gate on automated customer messages |
+| Research pilot (first paid workflow) | — | 8 | 9 | v1.2: tier-priced review, margin guard, customer link (pay, read, accept, dispute), signed payment webhook with retry safety, go-live checklist; browser-tested end to end | A specific payment provider connected; a measured live cohort |
+| Operations | 2 | 9 | 9 | Container, Render blueprint, health/readiness, metrics, logs, backups, migrations (v1.1 → v1.2 upgrade tested), graceful shutdown; sandbox-validated image | Managed database to run more than one server; external alerting |
+| Test coverage | 5 | 10 | 10 | 84 unit/API + 13 browser tests; CI with dependency audit and container build | — |
+
+**Platform overall: 9.6 / 10.** The remaining points are single sign-on, fact checking, horizontal scale and anchoring — all known, none blocking a small live pilot.
+
+## Live commercial readiness: 6 / 10
+
+| Gate | Status |
+| --- | --- |
+| Product can take a job from quote to cash with full accounting | Done (simulated money) |
+| Pricing leaves margin after review | Done: Brief margin moved from about 49% to about 80% in the sandbox run; quotes below the minimum margin are refused |
+| Customer self-service for payment, delivery and acceptance | Done (customer link) |
+| Owner accounts protected with two-factor | Available; each owner must turn it on |
+| A real payment provider connected | Not done: the webhook contract is ready; a provider translator and account are needed |
+| Live writer exercised against the real API | Not done: tested against a mocked API only |
+| First live jobs accepted by real customers, with measured margin and refund rate | Not done |
+| Legal owner of funds, custodian, jurisdiction, independent security review | Not done (business decisions) |
+
+Reaching 10 requires the last four rows. Code alone cannot complete them, and claiming otherwise would mislead.

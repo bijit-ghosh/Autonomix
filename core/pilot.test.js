@@ -35,8 +35,8 @@ function harness() {
 }
 
 function goodResult(intent, { cost = 300 } = {}) {
-  const { markdown, retrievedUrls } = writeSimReport(intent.task.brief, intent.id);
-  return { outcome: 'succeeded', actualCost: cost, report: markdown, retrievedUrls };
+  const { markdown, retrievedUrls, evidence } = writeSimReport(intent.task.brief, intent.id);
+  return { outcome: 'succeeded', actualCost: cost, report: markdown, retrievedUrls, evidence };
 }
 
 function newJob(h, brief = { question: QUESTION, tier: 'brief' }) {
@@ -124,8 +124,8 @@ test('happy path: reserve, produce, pass checks, human review, customer accepts,
   assert.equal(done.status, 'completed');
   assert.equal(done.revenue, job.quote.price);
   assert.equal(atlas.revenue - atlasBefore.revenue, job.quote.price);
-  assert.equal(atlas.costs - atlasBefore.costs, 300 + 2_500, 'research usage plus human review time');
-  assert.equal(done.reviewCost, 2_500);
+  assert.equal(atlas.costs - atlasBefore.costs, 300 + 900, 'research usage plus a Brief spot-check review');
+  assert.equal(done.reviewCost, 900);
   assert.equal(atlas.evidence.settled, 1, 'a completed job counts once as autonomy evidence');
   assert.equal(v.pilot.completed, 1);
   assert.equal(v.summary.customerFunds, 0);
@@ -241,13 +241,14 @@ test('human review time is charged as an expense on every review decision, and o
   h.act('pilotSettings', { maxAttempts: 2 }, OWNER);
   h.produce(i => goodResult(i, { cost: 100 }));
   h.act('returnForRevision', { jobId: job.id, note: 'Add a section on EU firms' });
-  assert.equal(h.job().reviewCost, 2_500);
+  assert.equal(h.job().reviewCost, 900, 'Brief jobs get a spot check by default');
   assert.equal(h.job().status, 'needs_revision');
   h.act('pilotSettings', { reviewCost: 0 }, OWNER);
+  assert.deepEqual(h.state.pilot.reviewCosts, { brief: 0, standard: 0, deep: 0 }, 'the 1.1 single setting still applies to every tier');
   h.produce(i => goodResult(i, { cost: 100 }));
   h.act('approveDelivery', { jobId: job.id });
-  assert.equal(h.job().reviewCost, 2_500);
-  assert.equal(h.job().cost, 2_700);
+  assert.equal(h.job().reviewCost, 900);
+  assert.equal(h.job().cost, 1_100);
   assert.ok(h.journal.some(e => e.kind === 'review' && e.lines.some(l => l.account === ACCOUNTS.review(job.agentId))));
   assertBooksBalance(h);
 });
@@ -261,4 +262,89 @@ test('open job limit holds, and older workspaces without pilot state are upgrade
   const v = h.engine.present(legacy);
   assert.equal(v.pilot.minTier, 1);
   assert.deepEqual(v.jobs, []);
+});
+
+
+// ---- 1.2: pricing, payments, customer link, quoted evidence ---------------------------
+
+test('each tier has its own review cost and quotes include it in the margin', () => {
+  const h = harness();
+  h.act('pilotSettings', { minTier: 0 }, OWNER);
+  h.act('createJob', { customer: 'A', brief: { question: QUESTION, tier: 'brief' } });
+  const q = h.job().quote;
+  assert.equal(q.reviewCost, REPORT_TIERS.brief.reviewCost);
+  assert.equal(q.worstCaseMargin, (q.price - q.maxCost - q.reviewCost) / q.price);
+  h.act('pilotSettings', { reviewCosts: { deep: 6_000 } }, OWNER);
+  assert.deepEqual(h.state.pilot.reviewCosts, { brief: 900, standard: 2_500, deep: 6_000 });
+  assert.throws(() => h.act('pilotSettings', { reviewCosts: { premium: 1 } }, OWNER), /Unknown tier/);
+});
+
+test('the margin guard refuses a quote whose worst case leaves too little margin', () => {
+  const h = harness();
+  h.act('pilotSettings', { minTier: 0, reviewCosts: { brief: 3_000 }, minMargin: 25 }, OWNER);
+  assert.throws(() => h.act('createJob', { customer: 'A', brief: { question: QUESTION, tier: 'brief' } }), /below the pilot minimum of 25%/);
+  h.act('pilotSettings', { minMargin: 0 }, OWNER);
+  h.act('createJob', { customer: 'A', brief: { question: QUESTION, tier: 'brief' } });
+  assert.equal(h.job().status, 'quoted');
+});
+
+test('changing the rate sheet records when the owner last reviewed it', () => {
+  const h = harness();
+  assert.equal(h.view().pilot.ratesReviewedAt, null);
+  h.act('pilotSettings', { rates: { perSearch: 2 } }, OWNER);
+  assert.ok(h.view().pilot.ratesReviewedAt);
+});
+
+test('a provider-confirmed payment funds the job once, ignores retries and cannot do anything else', () => {
+  const h = harness();
+  const PROVIDER = { kind: 'provider', id: 'payments', label: 'payment provider' };
+  h.act('pilotSettings', { minTier: 0 }, OWNER);
+  h.act('createJob', { customer: 'A', brief: { question: QUESTION, tier: 'brief' }, portalToken: 'tok_'.padEnd(40, 'x') });
+  const job = h.job();
+  assert.throws(() => h.act('paymentReceived', { jobId: job.id, paymentRef: 'pay_1', provider: 'test', amount: job.quote.price - 1 }, PROVIDER), /equal the quoted price/);
+  h.act('paymentReceived', { jobId: job.id, paymentRef: 'pay_1', provider: 'test', amount: job.quote.price }, PROVIDER);
+  assert.equal(h.job().status, 'funded');
+  assert.equal(h.job().payment.status, 'held');
+  const entries = h.journal.length;
+  h.act('paymentReceived', { jobId: job.id, paymentRef: 'pay_1', provider: 'test', amount: job.quote.price }, PROVIDER);
+  assert.equal(h.journal.length, entries, 'a retried webhook books nothing');
+  assert.throws(() => h.act('paymentReceived', { jobId: job.id, paymentRef: 'pay_2', provider: 'test', amount: job.quote.price }, PROVIDER), /needs a manual refund/);
+  assert.throws(() => h.act('startJob', { jobId: job.id }, PROVIDER), /only confirm payments/);
+  assert.throws(() => h.act('paymentReceived', { jobId: job.id, paymentRef: 'pay_3', provider: 'test', amount: 1 }, OPERATOR), /owner role/);
+  assertBooksBalance(h);
+});
+
+test('a customer link can accept or dispute only its own delivered job', () => {
+  const h = harness();
+  const job = newJob(h);
+  h.produce(i => goodResult(i));
+  h.act('approveDelivery', { jobId: job.id });
+  const customer = { kind: 'customer', id: `customer:${job.id}`, jobId: job.id, label: 'customer (link)' };
+  assert.throws(() => h.act('customerAccept', { jobId: 'another-job' }, customer), /does not grant access/);
+  assert.throws(() => h.act('approveDelivery', { jobId: job.id }, customer), /only accept or dispute/);
+  h.act('customerAccept', { jobId: job.id }, customer);
+  assert.equal(h.job().status, 'completed');
+  assert.equal(h.job().history.at(-1).by, 'customer (link)');
+  assertBooksBalance(h);
+});
+
+test('a source without a quoted passage fails the support check and sends the report back', () => {
+  const h = harness();
+  const job = newJob(h);
+  h.produce(intent => { const r = writeSimReport(intent.task.brief, intent.id, { defect: 'unbacked-source' }); return { outcome: 'succeeded', actualCost: 200, report: r.markdown, retrievedUrls: r.retrievedUrls, evidence: r.evidence }; });
+  const check = h.job().report.verification.checks.find(c => c.id === 'support');
+  assert.equal(check.passed, false);
+  assert.match(check.detail, /No quoted passage for source/);
+  assert.equal(h.job().status, 'needs_revision');
+  assert.equal(job.id, h.job().id);
+});
+
+test('1.1 workspaces keep a deliberate review cost and adopt tier defaults otherwise', () => {
+  const h = harness();
+  const custom = structuredClone(h.state); custom.pilot = { ...custom.pilot, reviewCost: 1_200 }; delete custom.pilot.reviewCosts; delete custom.pilot.minMargin;
+  assert.deepEqual(h.engine.present(custom).pilot.reviewCosts, { brief: 1_200, standard: 1_200, deep: 1_200 });
+  const stock = structuredClone(h.state); stock.pilot = { ...stock.pilot, reviewCost: 2_500 }; delete stock.pilot.reviewCosts; delete stock.pilot.minMargin;
+  const v = h.engine.present(stock).pilot;
+  assert.deepEqual(v.reviewCosts, { brief: 900, standard: 2_500, deep: 4_000 });
+  assert.equal(v.minMargin, 25);
 });

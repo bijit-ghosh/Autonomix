@@ -29,7 +29,10 @@ const searchBlock = { type: 'web_search_tool_result', tool_use_id: 'srv_1', cont
 test('live writer resumes paused server-side turns, meters every attempt and keeps the retrieval log', async () => {
   const client = fakeClient([
     { model: 'claude-opus-5-5', stop_reason: 'pause_turn', container: { id: 'ctr_1' }, content: [{ type: 'server_tool_use', id: 'srv_1', name: 'web_search', input: {} }, searchBlock], usage: { input_tokens: 40_000, output_tokens: 2_000, server_tool_use: { web_search_requests: 3 } } },
-    { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: reportMarkdown }], usage: { input_tokens: 60_000, output_tokens: 5_000, cache_read_input_tokens: 10_000, server_tool_use: { web_search_requests: 1 } } },
+    { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [
+      { type: 'text', text: reportMarkdown, citations: live.retrievedUrls.map(url => ({ type: 'web_search_result_location', url, title: 't', cited_text: `A quoted passage from ${url} supporting the claim.` })) },
+      { type: 'text', text: '' },
+    ], usage: { input_tokens: 60_000, output_tokens: 5_000, cache_read_input_tokens: 10_000, server_tool_use: { web_search_requests: 1 } } },
   ]);
   const writer = createClaudeWriterAdapter({ client });
   const result = await writer.execute(intent());
@@ -44,7 +47,9 @@ test('live writer resumes paused server-side turns, meters every attempt and kee
   const expected = Math.ceil((100_000 * 400 + 10_000 * 0.1 * 400 + 7_000 * 2_000) / 1_000_000 + 4);
   assert.equal(result.actualCost, expected);
   assert.ok(result.actualCost <= quote.maxCost);
-  assert.equal(verifyReport(brief, result.report, { retrievedUrls: result.retrievedUrls }).passed, true);
+  assert.equal(result.evidence.length, live.retrievedUrls.length, 'cited passages become evidence');
+  assert.equal(verifyReport(brief, result.report, { retrievedUrls: result.retrievedUrls, evidence: result.evidence }).passed, true);
+  assert.equal(verifyReport(brief, result.report, { retrievedUrls: result.retrievedUrls, evidence: result.evidence.slice(1) }).checks.find(c => c.id === 'support').passed, false);
 });
 
 test('fallback attempts in usage.iterations are priced at the fallback rates', async () => {

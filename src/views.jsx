@@ -310,13 +310,13 @@ export function Settings(ctx) {
         <div className="kv capital-body"><span>Reserve floor</span><b>{usd(state.settings.reserveFloor)}</b><span>Workspace daily limit</span><b>{usd(state.settings.dailySpendLimit)}</b><span>Max unknown exposure</span><b>{usd(state.settings.maxUnknownExposure)}</b><span>Cycles per simulated day</span><b>{state.sim.cyclesPerDay}</b><span>Autopilot</span><b>{state.settings.autopilotEnabled ? `on · ${state.settings.autopilotIntervalSec}s` : 'off'}</b></div>
       </Panel>
       <Panel title="Your account" subtitle={`${user.email} · ${user.role}`}>
-        <div className="capital-body">{!user.apiKey && <button className="btn" onClick={() => setModal({ kind: 'password' })}>Change password</button>}</div>
+        <div className="capital-body">{!user.apiKey && <><button className="btn" onClick={() => setModal({ kind: 'password' })}>Change password</button><TwoFactor user={user} busy={busy} act={act} setModal={setModal} /></>}</div>
       </Panel>
     </div>
     {can(user, 'owner') && <>
       <Panel title="People" subtitle="Owners govern capital, policy and grants. Operators run and improve agents. Auditors verify. Viewers read." className="full-section" action={<button className="btn small" onClick={() => setModal({ kind: 'user', onDone: r => { setSecret(`${r.user.email} temporary password: ${r.temporaryPassword}`); reload(); } })}>Invite user</button>}>
-        <div className="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th><th></th></tr></thead><tbody>
-          {users.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.id === user.id ? u.role : <select aria-label={`Role for ${u.email}`} value={u.role} disabled={busy} onChange={async e => { if (await act(`users/${u.id}`, { role: e.target.value }, 'Role updated.', { method: 'PATCH' })) reload(); }}>{['viewer', 'auditor', 'operator', 'owner'].map(r => <option key={r}>{r}</option>)}</select>}</td><td>{u.disabled ? 'disabled' : 'active'}</td><td>{u.id !== user.id && <button className="btn small ghost" disabled={busy} onClick={async () => { if (await act(`users/${u.id}`, { disabled: !u.disabled }, u.disabled ? 'User enabled.' : 'User disabled.', { method: 'PATCH' })) reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</button>}</td></tr>)}
+        <div className="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL</th><th>ROLE</th><th>TWO-FACTOR</th><th>STATUS</th><th></th></tr></thead><tbody>
+          {users.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.id === user.id ? u.role : <select aria-label={`Role for ${u.email}`} value={u.role} disabled={busy} onChange={async e => { if (await act(`users/${u.id}`, { role: e.target.value }, 'Role updated.', { method: 'PATCH' })) reload(); }}>{['viewer', 'auditor', 'operator', 'owner'].map(r => <option key={r}>{r}</option>)}</select>}</td><td>{u.twoFactor ? 'on' : <span className="muted">off</span>}</td><td>{u.disabled ? 'disabled' : 'active'}</td><td>{u.id !== user.id && <button className="btn small ghost" disabled={busy} onClick={async () => { if (await act(`users/${u.id}`, { disabled: !u.disabled }, u.disabled ? 'User enabled.' : 'User disabled.', { method: 'PATCH' })) reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</button>}</td></tr>)}
         </tbody></table></div>
       </Panel>
       <Panel title="API keys" subtitle="For integrations and CI. Keys can be viewer, auditor or operator — never owner." action={<button className="btn small" onClick={() => setModal({ kind: 'apikey', onDone: r => { setSecret(r.key); reload(); } })}>Create key</button>}>
@@ -326,6 +326,24 @@ export function Settings(ctx) {
       </Panel>
     </>}
   </>;
+}
+
+/** Two-factor sign-in with an authenticator app (time-based one-time codes). */
+function TwoFactor({ user, busy, act, setModal }) {
+  const [on, setOn] = useState(Boolean(user.twoFactor)), [setup, setSetup] = useState(null), [code, setCode] = useState(''), [err, setErr] = useState('');
+  async function start() { setErr(''); try { setSetup(await api('auth/2fa/setup', { method: 'POST', body: {} })); } catch (e) { setErr(e.message); } }
+  async function enable(e) { e.preventDefault(); setErr(''); try { await api('auth/2fa/enable', { method: 'POST', body: { code } }); setOn(true); setSetup(null); setCode(''); } catch (x) { setErr(x.message); } }
+  if (on) return <div className="twofactor"><p className="policy-copy"><ShieldCheck size={13} /> <strong>Two-factor sign-in is on.</strong> Sign-in asks for a code from your authenticator app.</p>
+    <button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'twofactor-off', onDone: () => setOn(false) })}>Turn off two-factor</button></div>;
+  if (!setup) return <div className="twofactor"><p className="policy-copy">Two-factor sign-in is off. Owners should turn it on before the workspace handles real money.</p>{err && <div className="error" role="alert">{err}</div>}<button className="btn small" disabled={busy} onClick={start}>Turn on two-factor sign-in</button></div>;
+  return <form className="twofactor" onSubmit={enable} aria-label="Two-factor setup">
+    <p className="policy-copy">Add this key to an authenticator app (Google Authenticator, 1Password, Authy and similar), then enter the 6-digit code it shows.</p>
+    <code className="secret" aria-label="Setup key">{setup.secret.match(/.{1,4}/g).join(' ')}</code>
+    <small className="muted"><a href={setup.uri}>Open in an authenticator app on this device</a></small>
+    {err && <div className="error" role="alert">{err}</div>}
+    <label className="form-field">Code from the app<input value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" required pattern="\d{6}" /></label>
+    <div className="button-row tight"><button className="btn small primary" type="submit">Turn on</button><button className="btn small ghost" type="button" onClick={() => { setSetup(null); setErr(''); }}>Cancel</button></div>
+  </form>;
 }
 
 // ---------------------------------------------------------------- modals
@@ -356,6 +374,7 @@ export function renderModal(modal, { state, modalProps, submitModal, act, setMod
     ]} onSubmit={b => submitModal('settings', b, 'Spending policy updated.')} />;
     case 'user': return <FormModal {...modalProps} title="Invite user" description="Creates an account with a one-time temporary password you share securely." submitLabel="Create user" fields={[{ name: 'email', label: 'Email', type: 'email' }, { name: 'name', label: 'Name', required: false }, { name: 'role', label: 'Role', type: 'select', defaultValue: 'operator', options: ['viewer', 'auditor', 'operator', 'owner'] }]} onSubmit={async b => { const r = await act('users', b, 'User created.', { keepState: true }); if (r) { close(); modal.onDone(r); } }} />;
     case 'apikey': return <FormModal {...modalProps} title="Create API key" description="Use as 'Authorization: Bearer <key>'. The full key is shown once." submitLabel="Create key" fields={[{ name: 'name', label: 'Name', maxLength: 60, placeholder: 'e.g. ci-pipeline' }, { name: 'role', label: 'Role', type: 'select', defaultValue: 'operator', options: ['viewer', 'auditor', 'operator'] }]} onSubmit={async b => { const r = await act('api-keys', b, 'API key created.', { keepState: true }); if (r) { close(); modal.onDone(r); } }} />;
+    case 'twofactor-off': return <FormModal {...modalProps} title="Turn off two-factor sign-in" description="Sign-in will need only your password. Confirm with your password and a current code." submitLabel="Turn off" fields={[{ name: 'password', label: 'Current password', type: 'password', autoComplete: 'current-password' }, { name: 'code', label: 'Code from your authenticator app', autoComplete: 'one-time-code' }]} onSubmit={async b => { if (await act('auth/2fa/disable', b, 'Two-factor sign-in turned off.', { keepState: true })) { close(); modal.onDone(); } }} />;
     case 'password': return <FormModal {...modalProps} title="Change password" description="All your sessions end after a password change." submitLabel="Change password" fields={[{ name: 'current', label: 'Current password', type: 'password', autoComplete: 'current-password' }, { name: 'next', label: 'New password (10+ characters)', type: 'password', autoComplete: 'new-password' }]} onSubmit={async b => { if (await act('auth/password', b, 'Password changed. Sign in again.', { keepState: true })) window.location.reload(); }} />;
     default: return null;
   }

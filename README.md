@@ -27,6 +27,7 @@ Start with [three architecture diagrams](docs/diagrams/README.md): runtime today
 - [Repository structure](docs/REPOSITORY_STRUCTURE.md)
 - [API reference](docs/API.md)
 - [Research-report pilot](docs/PILOT_RESEARCH_REPORTS.md)
+- [Payments](docs/PAYMENTS.md)
 - [Ten-capability implementation plan](docs/CAPABILITY_PLAN.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Launch readiness](docs/LAUNCH_READINESS.md)
@@ -72,7 +73,8 @@ The runner uses `/usr/bin/chromium` when present, otherwise Playwright's install
 ## Product scope (implemented)
 
 - **Earn:** agent fleet, six market scenarios, intent cycles, autopilot scheduler, escrowed subcontracts
-- **Research pilot (v1.1):** one paid workflow end to end: quote, customer prepayment held as a liability, worst-case reservation, report production, eight automatic checks including source provenance, human review charged as cost, acceptance or refund. Runs on a simulated writer by default; a live Claude writer is off until the server operator and the workspace owner both enable it ([details](docs/PILOT_RESEARCH_REPORTS.md))
+- **Research pilot (v1.2):** one paid workflow end to end: quote with a margin guard, customer prepayment held as a liability, worst-case reservation, report production, nine automatic checks including source provenance and quoted support, human review priced per tier, and a customer link where the customer pays, reads, accepts or disputes. Payments are simulated until a provider is connected through the signed webhook ([payments](docs/PAYMENTS.md)); a live Claude writer is off until the server operator and the workspace owner both enable it ([details](docs/PILOT_RESEARCH_REPORTS.md))
+- **Two-factor sign-in (v1.2):** authenticator-app codes for any user; the go-live checklist expects every owner to use it
 - **Sustain:** double-entry journal, reservations, reserve floor, agent/workspace/tier caps, circuit breakers, reconciliation of unknown outcomes
 - **Improve:** analytics- and operator-generated proposals, held-out evaluation, canary deployment, automatic and manual rollback, benchmark lab
 - **Verify:** owner/operator/auditor/viewer roles, API keys, organization isolation, emergency stop, hash-chained audit, evidence exports, Prometheus metrics

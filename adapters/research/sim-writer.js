@@ -36,7 +36,9 @@ export function writeSimReport(brief, seed, { defect = null } = {}) {
   if (defect === 'uncited-figure') out.splice(6, 0, 'Spending on this category grew 47% last year.', '');
   out.push('## Sources', '');
   for (const s of sources) out.push(`${s.n}. Placeholder source ${s.n} — ${s.url}`);
-  return { markdown: out.join('\n'), retrievedUrls: sources.map(s => s.url) };
+  // One quoted passage per source, as a real writer's citations would carry; `unbacked-source` drops one.
+  const evidence = sources.filter(s => !(defect === 'unbacked-source' && s.n === sources.length)).map(s => ({ url: s.url, quote: `Simulated passage ${s.n}: placeholder text standing in for a quoted line of the source.` }));
+  return { markdown: out.join('\n'), retrievedUrls: sources.map(s => s.url), evidence };
 }
 
 export function createSimWriterAdapter({ latencyMs = 0, timeoutMs = 5000, unknownRate = 0.03, defectRate = 0.18 } = {}) {
@@ -46,15 +48,16 @@ export function createSimWriterAdapter({ latencyMs = 0, timeoutMs = 5000, unknow
     const task = intent.task;
     const rates = task.rates || DEFAULT_RATES;
     const r = rand();
-    const defect = task.attempt === 1 && r < defectRate ? (rand() < 0.5 ? 'missing-section' : 'uncited-figure') : null;
-    const { markdown, retrievedUrls } = writeSimReport(task.brief, intent.id, { defect });
+    const pick = rand();
+    const defect = task.attempt === 1 && r < defectRate ? (pick < 0.4 ? 'missing-section' : pick < 0.8 ? 'uncited-figure' : 'unbacked-source') : null;
+    const { markdown, retrievedUrls, evidence } = writeSimReport(task.brief, intent.id, { defect });
     const usage = {
       requests: 1 + Math.floor(rand() * 2),
       searches: Math.min(task.brief.maxSearches, task.brief.minSources + Math.floor(rand() * 3)),
       attempts: [{ inputTokens: 20_000 + Math.floor(rand() * 40_000), outputTokens: 3_000 + Math.floor(rand() * 6_000), fallback: false }],
     };
     const actualCost = Math.min(intent.maxCost, meteredCost(usage, rates));
-    return { outcome: 'succeeded', actualCost, report: markdown, retrievedUrls, usage, model: 'simulated-writer' };
+    return { outcome: 'succeeded', actualCost, report: markdown, retrievedUrls, evidence, usage, model: 'simulated-writer' };
   }
   return {
     name: 'sim-writer',

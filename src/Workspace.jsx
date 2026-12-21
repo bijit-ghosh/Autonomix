@@ -76,7 +76,7 @@ export default function Workspace({ user, org, onSignOut }) {
           : <div className="notice"><FlaskConical size={15} /><span><strong>Sandbox mode.</strong> Funds, workloads, and performance are simulated. No live assets are connected.</span><span className="notice-tag">SAFE TO EXPLORE</span></div>}
         {error && !modal && <div className="error" role="alert">{error}<button className="icon-btn" aria-label="Dismiss error" onClick={() => setError('')}>×</button></div>}
         <Page {...ctx} />
-        <footer className="footer"><span><ShieldCheck size={11} />Policy-enforced economics · Simulation only · Ledger {state.summary.ledgerBalanced ? 'balanced' : 'OUT OF BALANCE'}</span><span>Autonomix / v1.1</span></footer>
+        <footer className="footer"><span><ShieldCheck size={11} />Policy-enforced economics · Simulation only · Ledger {state.summary.ledgerBalanced ? 'balanced' : 'OUT OF BALANCE'}</span><span>Autonomix / v1.2</span></footer>
       </div>
     </main>
     {toast && <div className="toast" role="status">{toast}</div>}

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.0 — 2026-12-21
+
+Turns the research pilot from an operator console into a customer-facing workflow, and closes the gaps found in the v1.1 review. Payments stay simulated until a provider is connected; no live funds.
+
+### Pricing
+- Review cost per tier (Brief $9 spot check, Standard $25, Deep dive $40), included in every quote's margin.
+- Minimum worst-case margin (default 25%): quotes below it are refused.
+- The pilot records when the owner last reviewed the rate sheet.
+
+### Customer link, payments and delivery
+- Each job gets a private customer link: progress, payment (simulated in a sandbox), the reviewed report, and accept or dispute for a full refund. A link can act only on its own job; viewers never see it.
+- Signed payment webhook (`/api/webhooks/payments`, HMAC with a timestamp): funds the job once, acknowledges retries, refuses wrong amounts and late payments. A payment-provider identity can only confirm payments.
+
+### Reliability and quality
+- Every finished provider result is saved before it is recorded; a crash in between now recovers the real outcome instead of leaving it unknown.
+- New check: every source must back a statement with a passage quoted from it (from the API's citations for the live writer).
+
+### Security
+- Two-factor sign-in with authenticator apps (RFC 6238), single-use codes, required at login once enabled.
+
+### Product
+- Go-live checklist on the pilot page, computed from the workspace.
+- Database migration v3; v1.1 databases upgrade in place (a deliberate v1.1 review cost is kept).
+- 12 new unit/API tests and a browser test for the customer flow.
+
 ## 1.1.0 — 2026-12-21
 
 Research-report pilot: the first paid workflow from the objective's product wedge. Payments are recorded, never collected; the live writer is off by default.

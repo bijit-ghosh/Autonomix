@@ -15,11 +15,16 @@ export const ACTION_ROLES = Object.freeze({
   // Research-report pilot: operators run jobs; only owners set pilot policy or resolve unknown provider outcomes by hand.
   createJob: 'operator', fundJob: 'operator', startJob: 'operator', approveDelivery: 'operator', returnForRevision: 'operator',
   customerAccept: 'operator', customerDispute: 'operator', cancelJob: 'operator',
-  pilotSettings: 'owner', resolveUnknown: 'owner',
+  pilotSettings: 'owner', resolveUnknown: 'owner', paymentReceived: 'owner',
 });
 
 // Actions the background scheduler may run on its own; it never touches capital, policy or grants.
 const SYSTEM_ACTIONS = new Set(['plan', 'dispatch', 'record', 'reconcile', 'closeCycle']);
+// A payment provider, through a verified webhook, may only confirm payments.
+const PROVIDER_ACTIONS = new Set(['paymentReceived']);
+// A customer, through the link issued for their job, may only accept or dispute that delivery.
+// The engine additionally checks that the job is the one the link names.
+const CUSTOMER_ACTIONS = new Set(['customerAccept', 'customerDispute']);
 
 export function hasRole(role, minimum) {
   return role in RANK && RANK[role] >= RANK[minimum];
@@ -31,6 +36,8 @@ export function authorizeAction(actor, action) {
   if (!actor || typeof actor !== 'object') return { ok: false, status: 401, reason: 'An authenticated actor is required.' };
   if (actor.kind === 'agent') return { ok: false, status: 403, reason: 'Agents cannot perform control-plane actions.' };
   if (actor.kind === 'system') return SYSTEM_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'The scheduler cannot perform this action.' };
+  if (actor.kind === 'provider') return PROVIDER_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'A payment provider can only confirm payments.' };
+  if (actor.kind === 'customer') return CUSTOMER_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'A customer link can only accept or dispute a delivery.' };
   if (actor.kind !== 'user' || !hasRole(actor.role, minimum)) return { ok: false, status: 403, reason: `This action requires the ${minimum} role.` };
   return { ok: true };
 }

@@ -29,6 +29,7 @@ const app = createApp({
     trustProxy: process.env.AUTONOMIX_TRUST_PROXY || false,
     allowSignup: process.env.AUTONOMIX_ALLOW_SIGNUP === 'true',
     metricsToken: process.env.AUTONOMIX_METRICS_TOKEN || '',
+    paymentWebhookSecret: process.env.AUTONOMIX_PAYMENT_WEBHOOK_SECRET || '',
     loginMax: Number(process.env.AUTONOMIX_LOGIN_RATE || 10),
     apiMax: Number(process.env.AUTONOMIX_API_RATE || 600),
   },

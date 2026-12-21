@@ -159,7 +159,7 @@ test('research pilot: quote, record payment, produce, review and accept a report
   await expect(page.getByText('Jobs run on the simulated writer')).toBeVisible();
   await page.getByRole('button', { name: 'New job' }).click();
   const dialog = page.getByRole('dialog', { name: 'New research job' });
-  await dialog.getByLabel('Customer').fill('Northwind Ltd');
+  await dialog.getByLabel('Customer', { exact: true }).fill('Northwind Ltd');
   await dialog.getByLabel('Research question').fill('How are mid-size firms budgeting for AI agent spend controls?');
   await dialog.getByLabel('Tier').selectOption('brief');
   await dialog.getByRole('button', { name: 'Create quote' }).click();
@@ -191,6 +191,52 @@ test('research pilot: quote, record payment, produce, review and accept a report
   expect(after.summary.ledgerBalanced).toBe(true);
   expect((await api(page, 'audit/verify')).body.ok).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('customer link: the customer pays, reads the reviewed report and accepts it', async ({ page, browser }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await signIn(page);
+  const state = (await api(page, 'state')).body;
+  const agent = state.agents.filter(a => a.status === 'active' && !['restricted', 'frozen'].includes(a.breaker)).sort((x, y) => y.balance - x.balance)[0];
+  expect((await api(page, 'pilot/settings', 'POST', { minTier: 0, agentId: agent.id, maxAttempts: 3, enabled: true })).status).toBe(200);
+  await page.getByRole('button', { name: 'Research pilot' }).click();
+  await page.getByRole('button', { name: 'New job' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New research job' });
+  await dialog.getByLabel('Customer', { exact: true }).fill('Contoso Analytics');
+  await dialog.getByLabel('Customer email').fill('buyer@contoso.test');
+  await dialog.getByLabel('Research question').fill('Which controls do finance teams require before letting AI agents spend?');
+  await dialog.getByLabel('Tier').selectOption('brief');
+  await dialog.getByRole('button', { name: 'Create quote' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel('Customer link')).toBeVisible();
+  await expect(page.getByLabel('Go-live checklist')).toBeVisible();
+  const job = (await api(page, 'jobs')).body[0];
+  const customer = await browser.newPage();
+  customer.on('pageerror', error => errors.push(error.message));
+  await customer.goto(`/portal/${job.portal.link}`);
+  await expect(customer.getByRole('heading', { name: job.brief.question })).toBeVisible();
+  await expect(customer.getByRole('status')).toHaveText('Waiting for payment.');
+  await customer.getByRole('button', { name: /Pay \$49\.00 \(simulated\)/ }).click();
+  await expect(customer.getByRole('status')).toHaveText('Payment received. Research starts shortly.');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = (await api(page, `jobs/${job.id}`)).body;
+    if (current.status === 'in_review') break;
+    if (current.status === 'producing') { await api(page, 'reconcile', 'POST', {}); continue; }
+    await api(page, `jobs/${job.id}/produce`, 'POST', {});
+  }
+  expect((await api(page, `jobs/${job.id}/approve`, 'POST', {})).status).toBe(200);
+  await customer.reload();
+  await expect(customer.getByText(/Passed \d+ of \d+ automatic checks and a human review/)).toBeVisible();
+  await expect(customer.getByText('This is a simulated report from a sandbox.')).toBeVisible();
+  await customer.getByRole('button', { name: 'Accept report' }).click();
+  await expect(customer.getByRole('status')).toHaveText('You accepted this report. Thank you.');
+  const after = (await api(page, `jobs/${job.id}`)).body;
+  expect(after.status).toBe('completed');
+  expect(after.history.at(-1).by).toBe('Contoso Analytics (customer link)');
+  expect((await page.request.get('/api/portal/not.a-valid-link-at-all-0000000000000000')).status()).toBe(404);
+  expect(errors).toEqual([]);
+  await customer.close();
 });
 
 test('owner invites a viewer who can read but not operate', async ({ page, browser }) => {

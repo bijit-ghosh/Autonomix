@@ -28,6 +28,10 @@ See `.env.example`. Behind HTTPS set `AUTONOMIX_SECURE_COOKIES=true` (Secure coo
 
 **Live research writer (off by default).** `AUTONOMIX_RESEARCH_PROVIDER=claude` builds the live report writer, which calls the Claude API with web search and spends real money on the server's API account. It also needs credentials on the host (`ANTHROPIC_API_KEY` as a secret, or an `ant auth login` profile) and a workspace owner must permit it in the Research pilot policy. `AUTONOMIX_RESEARCH_MODEL` overrides the model (default `claude-opus-5-5`). Set the pilot rate sheet from the provider's current prices first. See [the pilot guide](PILOT_RESEARCH_REPORTS.md).
 
+**Payments (simulated until configured).** Without `AUTONOMIX_PAYMENT_WEBHOOK_SECRET`, customers pay through their link with simulated payments. Set the secret (as a secret, not a plain variable) only when a payment provider will post signed events to `/api/webhooks/payments`; see [PAYMENTS.md](PAYMENTS.md). Customer links are served at `/portal/…` by the same service.
+
+**Two-factor sign-in.** After first-run setup, each owner should open Settings → Two-factor sign-in. The pilot's go-live checklist tracks it.
+
 ## Operations
 
 - **Health:** `/api/health` (liveness), `/api/ready` (database).

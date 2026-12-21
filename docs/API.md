@@ -1,4 +1,4 @@
-# HTTP API (v1.0)
+# HTTP API (v1.2)
 
 All routes are under `/api`. Money fields are integer USD cents. Mutations return the full presented workspace state unless noted. Errors return `{ "error": "message", "requestId": "…" }` (plus `details` for refused grants) with an appropriate status: 400 invalid input, 401 unauthenticated, 403 forbidden role or cross-origin write, 404 unknown resource, 409 invalid state transition, 413 oversized body (32 KiB limit), 423 workspace frozen, 429 rate limited.
 
@@ -13,9 +13,12 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 | GET | `/auth/status` | public | `needsSetup`, signup flag, current user and organization |
 | POST | `/auth/setup` | public, once | `{email, password, name?, orgName?}` creates the first owner + workspace |
 | POST | `/auth/register` | public if `AUTONOMIX_ALLOW_SIGNUP=true` | New organization (tenant) and owner |
-| POST | `/auth/login` | public, rate limited | `{email, password}` |
+| POST | `/auth/login` | public, rate limited | `{email, password, code?}`. With two-factor on, a missing or wrong code returns 401 `{needsCode: true}` |
 | POST | `/auth/logout` | any | Ends the session |
 | POST | `/auth/password` | any user | `{current, next}`; ends all sessions |
+| POST | `/auth/2fa/setup` | any user (not API keys) | Returns `{secret, uri}` for an authenticator app; nothing changes until enabled |
+| POST | `/auth/2fa/enable` | any user | `{code}` from the app; turns two-factor sign-in on |
+| POST | `/auth/2fa/disable` | any user | `{password, code}` |
 
 ## Workspace and operations
 
@@ -48,12 +51,12 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 
 | Method | Path | Role | Body / purpose |
 | --- | --- | --- | --- |
-| GET | `/pilot` | viewer | Pilot policy and totals, tier price list, and which writer jobs will use (`provider.writer`, `live`, `liveConfigured`, `model`) |
-| POST | `/pilot/settings` | owner | Any of `{enabled, agentId, minTier, totalBudget, maxJobCost, maxOpenJobs, maxAttempts, requireReview, reviewCost, liveProviderAllowed, rates}` |
+| GET | `/pilot` | viewer | Pilot policy and totals, tier price list, which writer jobs will use (`provider`), `payments` (`simulated` or `provider`) and the computed go-live `readiness` checklist |
+| POST | `/pilot/settings` | owner | Any of `{enabled, agentId, minTier, totalBudget, maxJobCost, maxOpenJobs, maxAttempts, requireReview, reviewCosts: {brief?, standard?, deep?}, minMargin, liveProviderAllowed, rates}`. `reviewCost` (one value for every tier) is still accepted. Saving `rates` records `ratesReviewedAt` |
 | GET | `/jobs` | viewer | Jobs without report text |
 | GET | `/jobs/:id` | viewer | One job with report text, checks and history |
 | GET | `/jobs/:id/report.md` | viewer | Report download |
-| POST | `/jobs` | operator | `{customer, brief: {question, tier?, audience?, scope?, sections?}}` quotes a job |
+| POST | `/jobs` | operator | `{customer, customerEmail?, brief: {question, tier?, audience?, scope?, sections?}}` quotes a job and issues its customer link. Refused (409) below the pilot's minimum worst-case margin |
 | POST | `/jobs/:id/fund` | operator | `{paymentRef, amount?}` records the prepayment (held as a liability) |
 | POST | `/jobs/:id/produce` | operator | Reserves the worst case and runs one production attempt |
 | POST | `/jobs/:id/approve` · `/revise` | operator | Human review; `/revise` takes `{note}`. Each decision charges the reviewer cost |
@@ -61,7 +64,24 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 | POST | `/jobs/:id/cancel` | operator | `{reason}`; returns any held prepayment |
 | POST | `/intents/:id/resolve` | owner | `{outcome, actualCost, evidence}` resolves an unknown outcome from provider records |
 
-`/state` carries jobs without report text (`report.hasText` says whether text is stored).
+`/state` carries jobs without report text (`report.hasText` says whether text is stored). `job.portal.link` is the customer link path segment, shown to operators and owners only (`null` for viewers and auditors).
+
+## Customer link (public, one job per link)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/portal/:link` | Job status, price, payment and delivery state; the report once delivered |
+| POST | `/portal/:link/pay` | Sandbox only (no webhook secret configured): simulated payment through the same code path as the webhook |
+| POST | `/portal/:link/accept` | Customer accepts the delivered report; revenue is recognised |
+| POST | `/portal/:link/dispute` | `{reason}`; full refund |
+
+The browser page is `/portal/:link`. A link authorises only these actions on its one job; an unknown link returns 404.
+
+## Payment webhook
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| POST | `/webhooks/payments` | `Autonomix-Signature` HMAC (see [PAYMENTS.md](PAYMENTS.md)) | `payment.succeeded` funds the referenced job once; retries are acknowledged with `duplicate: true` |
 
 ## Ledger, audit and administration
 

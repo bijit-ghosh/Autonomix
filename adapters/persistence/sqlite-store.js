@@ -7,6 +7,7 @@ import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from
 import { createEngine, DomainError } from '../../core/engine.js';
 import { ROLES } from '../../core/permissions.js';
 import { canonical, rebuildBalances } from '../../core/ledger.js';
+import { newSecret, verifyTotp, otpauthUri } from '../identity/totp.js';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const GENESIS = '0'.repeat(64);
@@ -52,6 +53,14 @@ const MIGRATIONS = [
     CREATE TRIGGER audit_append_only_u BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
     CREATE TRIGGER audit_append_only_d BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
   `),
+  // v3 (1.2): two-factor sign-in, and durable provider results so a finished external call survives a restart.
+  db => db.exec(`
+    ALTER TABLE users ADD COLUMN totp_secret TEXT;
+    ALTER TABLE users ADD COLUMN totp_pending TEXT;
+    ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT -1;
+    CREATE TABLE provider_results (org_id TEXT NOT NULL, intent_id TEXT NOT NULL, adapter TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (org_id, intent_id));
+    CREATE TABLE webhook_events (provider TEXT NOT NULL, event_id TEXT NOT NULL, org_id TEXT, received_at TEXT NOT NULL, PRIMARY KEY (provider, event_id));
+  `),
 ];
 
 export function createStore(path = 'data/autonomix.sqlite', { now = () => new Date().toISOString(), id = randomUUID } = {}) {
@@ -72,7 +81,7 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     userCount: db.prepare('SELECT COUNT(*) AS n FROM users'),
     userByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
     userById: db.prepare('SELECT * FROM users WHERE id = ?'),
-    usersByOrg: db.prepare('SELECT id, email, name, role, disabled, created_at FROM users WHERE org_id = ? ORDER BY created_at'),
+    usersByOrg: db.prepare('SELECT id, email, name, role, disabled, created_at, totp_secret IS NOT NULL AS two_factor FROM users WHERE org_id = ? ORDER BY created_at'),
     insertOrg: db.prepare('INSERT INTO orgs (id, name, created_at) VALUES (?, ?, ?)'),
     orgById: db.prepare('SELECT * FROM orgs WHERE id = ?'),
     orgIds: db.prepare('SELECT org_id FROM workspaces'),
@@ -103,6 +112,14 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     auditPage: db.prepare('SELECT body, hash FROM audit WHERE org_id = ? ORDER BY seq DESC LIMIT ? OFFSET ?'),
     auditAll: db.prepare('SELECT body, prev_hash, hash FROM audit WHERE org_id = ? ORDER BY seq'),
     legacy: db.prepare('SELECT body FROM state WHERE id = 1'),
+    setTotpPending: db.prepare('UPDATE users SET totp_pending = ? WHERE id = ?'),
+    enableTotp: db.prepare('UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last = ? WHERE id = ?'),
+    disableTotp: db.prepare('UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last = -1 WHERE id = ?'),
+    setTotpLast: db.prepare('UPDATE users SET totp_last = ? WHERE id = ? AND totp_last < ?'),
+    ownersWithTotp: db.prepare("SELECT COUNT(*) AS n FROM users WHERE org_id = ? AND role = 'owner' AND disabled = 0 AND totp_secret IS NOT NULL"),
+    saveResult: db.prepare('INSERT OR IGNORE INTO provider_results (org_id, intent_id, adapter, body, created_at) VALUES (?, ?, ?, ?, ?)'),
+    result: db.prepare('SELECT body FROM provider_results WHERE org_id = ? AND intent_id = ?'),
+    insertWebhook: db.prepare('INSERT OR IGNORE INTO webhook_events (provider, event_id, org_id, received_at) VALUES (?, ?, ?, ?)'),
   };
 
   function tx(fn) {
@@ -132,7 +149,7 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     return JSON.parse(row.body);
   }
 
-  function publicUser(u) { return u && { id: u.id, orgId: u.org_id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled }; }
+  function publicUser(u) { return u && { id: u.id, orgId: u.org_id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled, twoFactor: Boolean(u.totp_secret) }; }
 
   // A v1 single-snapshot sandbox is preserved untouched in its legacy table; the first
   // organization starts from a fresh journaled workspace and records that the archive exists.
@@ -181,12 +198,53 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
         return publicUser(q.userById.get(userId));
       });
     },
-    authenticate(email, password) {
+    /**
+     * Password check, then the second factor when the user has one. Returns { user } on success,
+     * { needsCode } when the password was right but a valid one-time code is still required, or null.
+     */
+    authenticate(email, password, code) {
       const u = typeof email === 'string' ? q.userByEmail.get(email.trim().toLowerCase()) : null;
       // Hash even for unknown users to keep response timing uniform.
       const ok = checkPassword(typeof password === 'string' ? password : '', u?.password_hash || 'scrypt$c2FsdHNhbHRzYWx0$' + 'A'.repeat(86));
-      return u && ok && !u.disabled ? publicUser(u) : null;
+      if (!u || !ok || u.disabled) return null;
+      if (u.totp_secret) {
+        if (code === undefined || code === '') return { needsCode: true };
+        const counter = verifyTotp(u.totp_secret, String(code), { lastCounter: u.totp_last });
+        // A code is accepted once: the update only succeeds if no newer code was used in between.
+        if (counter === null || !q.setTotpLast.run(counter, u.id, counter).changes) return { needsCode: true, invalid: true };
+      }
+      return { user: publicUser(u) };
     },
+    beginTwoFactor(userId) {
+      const u = q.userById.get(userId);
+      if (!u) throw new DomainError('User not found.', 404);
+      if (u.totp_secret) throw new DomainError('Two-factor sign-in is already on. Turn it off first to replace it.', 409);
+      const secret = newSecret();
+      q.setTotpPending.run(secret, userId);
+      return { secret, uri: otpauthUri(secret, u.email) };
+    },
+    enableTwoFactor(userId, code) {
+      const u = q.userById.get(userId);
+      if (!u?.totp_pending) throw new DomainError('Start two-factor setup first.', 409);
+      const counter = verifyTotp(u.totp_pending, String(code ?? ''));
+      if (counter === null) throw new DomainError('That code is not valid. Check the time on your device and try the current code.', 400);
+      q.enableTotp.run(counter, userId);
+      return publicUser(q.userById.get(userId));
+    },
+    disableTwoFactor(userId, password, code) {
+      const u = q.userById.get(userId);
+      if (!u?.totp_secret) throw new DomainError('Two-factor sign-in is not on.', 409);
+      if (!checkPassword(typeof password === 'string' ? password : '', u.password_hash)) throw new DomainError('Current password is incorrect.', 403);
+      if (verifyTotp(u.totp_secret, String(code ?? ''), { lastCounter: u.totp_last }) === null) throw new DomainError('That code is not valid.', 400);
+      q.disableTotp.run(userId);
+      return publicUser(q.userById.get(userId));
+    },
+    ownersWithTwoFactor: orgId => q.ownersWithTotp.get(orgId).n,
+    /** Saved before the result is recorded, so a crash in between does not lose a finished external call. */
+    saveProviderResult(orgId, intentId, adapter, result) { q.saveResult.run(orgId, intentId, adapter, JSON.stringify(result), now()); },
+    providerResult(orgId, intentId) { const row = q.result.get(orgId, intentId); return row ? JSON.parse(row.body) : null; },
+    /** Records a webhook event id; returns false if it was already seen (a provider retry). */
+    firstWebhookDelivery(provider, eventId, orgId) { return q.insertWebhook.run(provider, eventId, orgId, now()).changes === 1; },
     createSession(userId) {
       const token = randomBytes(32).toString('base64url');
       q.purgeSessions.run(Date.now());
@@ -200,7 +258,7 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
       return publicUser(row);
     },
     deleteSession(token) { if (token) q.deleteSession.run(sha256(token)); },
-    listUsers: orgId => q.usersByOrg.all(orgId).map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled, createdAt: u.created_at })),
+    listUsers: orgId => q.usersByOrg.all(orgId).map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled, twoFactor: !!u.two_factor, createdAt: u.created_at })),
     createUser(orgId, { email, name, role }) {
       const e = validEmail(email);
       if (!ROLES.includes(role)) throw new DomainError(`Role must be one of: ${ROLES.join(', ')}.`);

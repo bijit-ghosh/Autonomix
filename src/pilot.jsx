@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, CircleAlert, Download, FileSearch, Plus, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, CircleAlert, Copy, Download, ExternalLink, FileSearch, Plus, ShieldCheck, XCircle } from 'lucide-react';
 import { api, can, usd, pct, time } from './api.js';
 import { Panel, Stat, Badge, Empty, FormModal } from './ui.jsx';
 
@@ -34,18 +34,37 @@ function JobDetail({ jobId, state, version }) {
       <div className="job-facts">
         <span>{state.tiers[job.brief.tier].label} · {job.brief.minWords}–{job.brief.maxWords} words · ≥{job.brief.minSources} sources</span>
         <span>Price {usd(job.quote.price)} · worst case {usd(job.quote.maxCost)} · cost {usd(job.cost)}{job.reviewCost ? ` (incl. ${usd(job.reviewCost)} review)` : ''}</span>
-        {job.paymentRef && <span>Payment {job.paymentRef}</span>}
+        {job.customerEmail && <span>Customer email {job.customerEmail}</span>}
+        <span>Payment: {job.payment?.status === 'held' ? `${job.payment.ref} — ${job.payment.source}` : job.paymentRef ? job.paymentRef : 'awaiting'}</span>
         {job.report && <span>{job.report.live ? `Live provider${job.report.model ? ` (${job.report.model})` : ''}` : 'Simulated writer'} · attempt {job.report.attempt} · fingerprint <code>{job.report.fingerprint}</code></span>}
       </div>
     </div>
+    {job.portal?.link && <CustomerLink link={job.portal.link} status={job.status} />}
     {v && <div className="checks" aria-label="Automatic checks">
       {v.checks.map(c => <div key={c.id} className={`check ${c.passed ? 'ok' : 'bad'}`}>{c.passed ? <CheckCircle2 size={14} /> : <XCircle size={14} />}<span><strong>{c.label}</strong><small>{c.detail}</small></span></div>)}
-      <p className="policy-copy">Checks prove structure and provenance: sections, length, citations, that every source was actually retrieved, cited figures and no guarantees. They do not prove the findings are true; that is what human review is for.</p>
+      <p className="policy-copy">Checks prove structure and provenance: sections, length, citations, that every source was actually retrieved and backs a statement with a quoted passage, cited figures and no guarantees. They do not prove the findings are true; that is what human review is for.</p>
     </div>}
     {job.report?.markdown && <div className="report-preview"><div className="report-head"><strong>Report</strong><a className="btn small ghost" href={`/api/jobs/${job.id}/report.md`}><Download size={11} />Download .md</a></div><pre>{job.report.markdown}</pre></div>}
     {job.report?.archived && <Empty>Report text archived; fingerprint retained.</Empty>}
     <div className="job-history"><strong>History</strong>{job.history.slice().reverse().map((h, i) => <div key={i} className="history-row"><Badge kind={(STATUS[h.status] || [])[0]}>{(STATUS[h.status] || ['', h.status])[1]}</Badge><span>{h.note}</span><small className="muted">{h.by} · {time(h.at)}</small></div>)}</div>
   </div>;
+}
+
+function CustomerLink({ link, status }) {
+  const url = `${window.location.origin}/portal/${link}`;
+  const [copied, setCopied] = useState(false);
+  const what = status === 'quoted' ? 'The customer pays here' : ['delivered', 'completed', 'refunded'].includes(status) ? 'The customer reads, accepts or disputes the report here' : 'The customer follows progress here';
+  return <div className="customer-link" aria-label="Customer link">
+    <div><strong>Customer link</strong><small className="muted">{what}. Send it only to the customer: anyone with it can act on this job.</small></div>
+    <div className="button-row tight"><button className="btn small" onClick={() => navigator.clipboard?.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}><Copy size={11} />{copied ? 'Copied' : 'Copy link'}</button><a className="btn small ghost" href={url} target="_blank" rel="noopener noreferrer"><ExternalLink size={11} />Open</a></div>
+  </div>;
+}
+
+function Readiness({ readiness }) {
+  if (!readiness) return null;
+  return <Panel title="Go-live checklist" subtitle={`${readiness.done} of ${readiness.total} done · computed from this workspace, not self-reported`} className="full-section">
+    <ul className="readiness" aria-label="Go-live checklist">{readiness.items.map(i => <li key={i.id} className={i.done ? 'ok' : ''}>{i.done ? <CheckCircle2 size={15} /> : <Circle size={15} />}<span><strong>{i.label}</strong>{!i.done && <small>{i.how}</small>}</span></li>)}</ul>
+  </Panel>;
 }
 
 export function Pilot(ctx) {
@@ -54,15 +73,15 @@ export function Pilot(ctx) {
   const [picked, setSelected] = useState(null);
   const selected = picked && state.jobs.some(j => j.id === picked) ? picked : state.jobs[0]?.id || null;
   const selectedJob = state.jobs.find(j => j.id === selected);
-  const [provider, setProvider] = useState(null);
-  useEffect(() => { api('pilot').then(r => setProvider(r.provider), () => {}); }, [p.liveProviderAllowed]);
+  const [provider, setProvider] = useState(null), [readiness, setReadiness] = useState(null), [payments, setPayments] = useState('simulated');
+  useEffect(() => { api('pilot').then(r => { setProvider(r.provider); setReadiness(r.readiness); setPayments(r.payments); }, () => {}); }, [p.liveProviderAllowed, p.ratesReviewedAt, p.completed, p.agentId, p.minTier]);
   const agent = state.agents.find(a => a.id === p.agentId);
   const unknownFor = job => state.intents.find(i => i.kind === 'research' && i.jobId === job.id && i.status === 'unknown');
   const usedPct = p.totalBudget ? Math.min(100, p.committed / p.totalBudget * 100) : 0;
   return <>
     <div className={`notice ${provider?.live ? 'danger' : ''}`}><FileSearch size={15} /><span>{provider?.live
-      ? <><strong>Live provider active.</strong> New production attempts call {provider.model} and spend real money on the server's API account. Customer payments are still recorded by hand.</>
-      : <><strong>Research pilot: one narrow paid workflow.</strong> Jobs run on the simulated writer{provider?.liveConfigured ? '; a live provider is configured on the server but the owner has not permitted it' : ''}. Customer payments are recorded, never collected.</>}</span></div>
+      ? <><strong>Live provider active.</strong> New production attempts call {provider.model} and spend real money on the server's API account. {payments === 'provider' ? 'Customer payments arrive from the payment provider.' : 'Customer payments are simulated.'}</>
+      : <><strong>Research pilot: one narrow paid workflow.</strong> Jobs run on the simulated writer{provider?.liveConfigured ? '; a live provider is configured on the server but the owner has not permitted it' : ''}. {payments === 'provider' ? 'Customer payments arrive from the payment provider.' : 'Customers pay through their link with simulated payments; no money moves.'}</>}</span></div>
     <section className="stats">
       <Stat label="Pilot budget used" value={usd(p.committed)} caption={`of ${usd(p.totalBudget)} · ${usd(p.remaining)} left`} icon={ShieldCheck} />
       <Stat label="Open jobs" value={`${p.openJobs} / ${p.maxOpenJobs}`} caption={`${p.completed} completed · ${p.refunded} refunded · ${p.failed} failed`} icon={FileSearch} />
@@ -74,17 +93,17 @@ export function Pilot(ctx) {
         <div className="capital-body">
           <div className="capital-total">Status<strong>{p.enabled ? 'Accepting jobs' : 'Paused'}</strong></div>
           <div className="policy-track"><div style={{ width: `${usedPct}%` }} /></div>
-          <p className="policy-copy">Assigned agent: <strong>{agent?.name || '—'}</strong> (T{agent?.tier ?? 0}; pilot requires T{p.minTier}+). Per-job worst-case cap {usd(p.maxJobCost)}. Up to {p.maxAttempts} production attempt{p.maxAttempts > 1 ? 's' : ''} per job. {p.requireReview ? `A person reviews every report before delivery; each review decision costs the agent ${usd(p.reviewCost)} of reviewer time.` : 'Reports that pass checks are delivered without review.'}</p>
+          <p className="policy-copy">Assigned agent: <strong>{agent?.name || '—'}</strong> (T{agent?.tier ?? 0}; pilot requires T{p.minTier}+). Per-job worst-case cap {usd(p.maxJobCost)}. Up to {p.maxAttempts} production attempt{p.maxAttempts > 1 ? 's' : ''} per job. {p.requireReview ? `A person reviews every report before delivery; reviewer time is charged per decision: ${Object.entries(state.tiers).map(([k, t]) => `${t.label} ${usd(p.reviewCosts?.[k])}`).join(' · ')}.` : 'Reports that pass checks are delivered without review.'} Quotes are refused below a {p.minMargin}% worst-case margin.</p>
           <div className="reserve-note"><ShieldCheck size={13} />Writer: {provider ? (provider.live ? `live (${provider.model})` : 'simulated') : '…'} · Live provider {p.liveProviderAllowed ? 'permitted by owner' : 'not permitted'}</div>
         </div>
       </Panel>
       <Panel title="How a job moves" subtitle="Each step is a journal entry or an audit event">
         <ol className="flow-list">
-          <li><strong>Quote</strong> — fixed price by tier; worst-case cost computed from the rate sheet.</li>
-          <li><strong>Payment</strong> — held as a customer liability, not revenue.</li>
+          <li><strong>Quote</strong> — fixed price by tier; worst-case cost and review time must leave the minimum margin.</li>
+          <li><strong>Payment</strong> — the customer pays through their link (or a provider confirms it); held as a liability, not revenue.</li>
           <li><strong>Produce</strong> — worst case reserved, then the writer runs; metered cost settles.</li>
           <li><strong>Check & review</strong> — automatic checks, then a person approves.</li>
-          <li><strong>Accept or dispute</strong> — revenue recognised, or refunded in full.</li>
+          <li><strong>Accept or dispute</strong> — the customer decides on their link: revenue recognised, or refunded in full.</li>
         </ol>
       </Panel>
     </div>
@@ -96,6 +115,7 @@ export function Pilot(ctx) {
           <td><NextStep job={j} user={user} busy={busy} act={act} setModal={setModal} unknownIntent={unknownFor(j)} /></td></tr>; })}
       </tbody></table>{!state.jobs.length && <Empty>No jobs yet. Create one to quote a research report.</Empty>}</div>
     </Panel>
+    {can(user, 'operator') && <Readiness readiness={readiness} />}
     {selectedJob && <Panel title={`Job #${selectedJob.number}`} subtitle={selectedJob.customer} className="full-section"><JobDetail jobId={selectedJob.id} state={state} version={selectedJob.updatedAt} /></Panel>}
   </>;
 }
@@ -105,11 +125,12 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
   switch (modal.kind) {
     case 'job-new': return <FormModal {...modalProps} title="New research job" description="Quotes a fixed price for the tier and checks the worst-case cost against the pilot cap. Nothing is charged until you record the customer's payment." submitLabel="Create quote" fields={[
       { name: 'customer', label: 'Customer', maxLength: 80, placeholder: 'e.g. Northwind Ltd' },
+      { name: 'customerEmail', label: 'Customer email', type: 'email', required: false, maxLength: 190, placeholder: 'For your records; the link is not emailed automatically' },
       { name: 'question', label: 'Research question', maxLength: 600, placeholder: 'e.g. How are mid-size firms budgeting for AI agent spend controls?' },
-      { name: 'tier', label: 'Tier', type: 'select', defaultValue: 'standard', options: Object.entries(state.tiers).map(([value, t]) => ({ value, label: `${t.label} — ${usd(t.price)} · up to ${t.maxWords} words · ${t.minSources}+ sources` })) },
+      { name: 'tier', label: 'Tier', type: 'select', defaultValue: 'standard', options: Object.entries(state.tiers).map(([value, t]) => ({ value, label: `${t.label} — ${usd(t.price)} · up to ${t.maxWords} words · ${t.minSources}+ sources · ${t.review.toLowerCase()}` })) },
       { name: 'audience', label: 'Audience', required: false, maxLength: 120, placeholder: 'Business decision makers' },
       { name: 'scope', label: 'Scope notes', required: false, maxLength: 600, placeholder: 'Regions, time frame, exclusions' },
-    ]} onSubmit={({ customer, ...brief }) => submitModal('jobs', { customer, brief }, 'Job quoted.')} />;
+    ]} onSubmit={({ customer, customerEmail, ...brief }) => submitModal('jobs', { customer, customerEmail, brief }, 'Job quoted. Copy the customer link to collect payment.')} />;
     case 'job-fund': return <FormModal {...modalProps} title={`Record payment for job #${j.number}`} description={`Records the customer's prepayment of ${usd(j.quote.price)}. It is held as a liability and only becomes revenue when the customer accepts the report. In sandbox mode this is a simulated payment.`} submitLabel="Record payment" fields={[{ name: 'paymentRef', label: 'Payment reference', maxLength: 80, defaultValue: `SIM-${String(j.number).padStart(4, '0')}` }]} onSubmit={b => submitModal(`jobs/${j.id}/fund`, b, 'Payment recorded and held.')} />;
     case 'job-revise': return <FormModal {...modalProps} title={`Return job #${j.number} for revision`} description="Your note goes to the writer with the next attempt. If no attempts are left, the job fails and the customer is refunded." submitLabel="Return for revision" fields={[{ name: 'note', label: 'What needs to change', maxLength: 300 }]} onSubmit={b => submitModal(`jobs/${j.id}/revise`, b, 'Returned for revision.')} />;
     case 'job-dispute': return <FormModal {...modalProps} title={`Customer dispute on job #${j.number}`} description="Books the revenue and a full refund, so the agent's refund rate reflects it. The research cost stays with the agent." submitLabel="Refund customer" fields={[{ name: 'reason', label: 'Dispute reason', maxLength: 300 }]} onSubmit={b => submitModal(`jobs/${j.id}/dispute`, b, 'Customer refunded.')} />;
@@ -128,9 +149,10 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
       { name: 'maxOpenJobs', label: 'Open job limit', type: 'number', min: '1', max: '50', defaultValue: p.maxOpenJobs },
       { name: 'maxAttempts', label: 'Production attempts per job', type: 'number', min: '1', max: '3', defaultValue: p.maxAttempts },
       { name: 'requireReview', label: 'Require human review before delivery', type: 'checkbox', defaultValue: p.requireReview },
-      { name: 'reviewCost', label: 'Reviewer time per review decision (USD)', type: 'number', money: true, min: '0', step: '0.01', defaultValue: p.reviewCost / 100 },
+      ...Object.entries(state.tiers).map(([k, t]) => ({ name: `review_${k}`, label: `${t.label}: reviewer time per decision (USD)`, type: 'number', money: true, min: '0', step: '0.01', defaultValue: (p.reviewCosts?.[k] ?? t.reviewCost) / 100 })),
+      { name: 'minMargin', label: 'Minimum worst-case margin (%)', type: 'number', min: '0', max: '90', defaultValue: p.minMargin },
       { name: 'liveProviderAllowed', label: 'Permit the live provider (real API spend)', type: 'checkbox', defaultValue: p.liveProviderAllowed },
-    ]} onSubmit={b => submitModal('pilot/settings', b, 'Pilot policy updated.')} />; }
+    ]} onSubmit={b => { const reviewCosts = {}; for (const k of Object.keys(state.tiers)) { reviewCosts[k] = b[`review_${k}`]; delete b[`review_${k}`]; } submitModal('pilot/settings', { ...b, reviewCosts }, 'Pilot policy updated.'); }} />; }
     default: return null;
   }
 }

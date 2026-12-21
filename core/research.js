@@ -7,12 +7,18 @@ export class ResearchError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 
-/** Fixed service tiers. Prices are list prices in cents; words and sources bound the deliverable. */
+/**
+ * Fixed service tiers. Prices are list prices in cents; words and sources bound the deliverable.
+ * `review` describes the default human review and `reviewCost` its default reviewer time in cents:
+ * a short report gets a spot check so that review does not consume most of a small job's price.
+ */
 export const REPORT_TIERS = Object.freeze({
-  brief: { label: 'Brief', price: 4_900, maxWords: 800, minWords: 250, minSources: 3, maxSearches: 5, deliveryCycles: 2 },
-  standard: { label: 'Standard', price: 14_900, maxWords: 2_000, minWords: 700, minSources: 6, maxSearches: 10, deliveryCycles: 4 },
-  deep: { label: 'Deep dive', price: 39_900, maxWords: 4_000, minWords: 1_500, minSources: 10, maxSearches: 20, deliveryCycles: 8 },
+  brief: { label: 'Brief', price: 4_900, maxWords: 800, minWords: 250, minSources: 3, maxSearches: 5, deliveryCycles: 2, review: 'Spot check (about 5 minutes)', reviewCost: 900 },
+  standard: { label: 'Standard', price: 14_900, maxWords: 2_000, minWords: 700, minSources: 6, maxSearches: 10, deliveryCycles: 4, review: 'Full read (about 15 minutes)', reviewCost: 2_500 },
+  deep: { label: 'Deep dive', price: 39_900, maxWords: 4_000, minWords: 1_500, minSources: 10, maxSearches: 20, deliveryCycles: 8, review: 'Full read and source check (about 25 minutes)', reviewCost: 4_000 },
 });
+
+export const DEFAULT_REVIEW_COSTS = Object.freeze(Object.fromEntries(Object.entries(REPORT_TIERS).map(([k, t]) => [k, t.reviewCost])));
 
 export const DEFAULT_SECTIONS = Object.freeze(['Summary', 'Findings', 'Risks and limitations', 'Sources']);
 
@@ -77,8 +83,9 @@ const perTok = (tokens, perMTok) => (tokens * perMTok) / 1_000_000;
  * Quotes a job. maxCost is the reservation: the cost of every planned request running to its
  * token ceiling on the more expensive of the primary and fallback models, plus every allowed search.
  * expectedCost is a planning estimate only; settlement always uses metered usage.
+ * Margins include one human review decision, so a quote shows the full cost of service.
  */
-export function quoteResearch(brief, rates = DEFAULT_RATES, { priceFactor = 1 } = {}) {
+export function quoteResearch(brief, rates = DEFAULT_RATES, { priceFactor = 1, reviewCost = 0 } = {}) {
   const spec = REPORT_TIERS[brief.tier];
   const inRate = Math.max(rates.inputPerMTok, rates.fallbackInputPerMTok);
   const outRate = Math.max(rates.outputPerMTok, rates.fallbackOutputPerMTok);
@@ -88,7 +95,8 @@ export function quoteResearch(brief, rates = DEFAULT_RATES, { priceFactor = 1 } 
   const expectedTokensIn = 30_000 + brief.maxSearches * 6_000;
   const expectedCost = Math.max(1, Math.min(maxCost, Math.round(perTok(expectedTokensIn, rates.inputPerMTok) + perTok(expectedTokensOut, rates.outputPerMTok) + Math.ceil(brief.maxSearches * 0.7) * rates.perSearch + rates.perRequestOverhead)));
   const price = Math.round(spec.price * priceFactor);
-  return { price, expectedCost, maxCost, deliveryCycles: spec.deliveryCycles, expectedMargin: price ? (price - expectedCost) / price : 0, worstCaseMargin: price ? (price - maxCost) / price : 0 };
+  return { price, expectedCost, maxCost, reviewCost, deliveryCycles: spec.deliveryCycles,
+    expectedMargin: price ? (price - expectedCost - reviewCost) / price : 0, worstCaseMargin: price ? (price - maxCost - reviewCost) / price : 0 };
 }
 
 /** Computes metered cost in cents from provider usage, rounding up. Never trusts a provider-reported price. */
@@ -158,10 +166,10 @@ export function normalizeUrl(url) {
 
 /**
  * Automatic delivery checks. These are structural and provenance checks: they prove the report
- * has the sold shape, cites only sources the producer actually retrieved, and makes no unsupported
- * figures or guarantees. They do not prove the findings are true; human review stays in the loop.
+ * has the sold shape, cites only sources the producer actually retrieved, backs each source with a
+ * passage quoted from it, and makes no unsupported figures or guarantees. They do not prove the findings are true; human review stays in the loop.
  */
-export function verifyReport(brief, markdown, { retrievedUrls = [], simulated = false } = {}) {
+export function verifyReport(brief, markdown, { retrievedUrls = [], simulated = false, evidence } = {}) {
   const r = parseReport(markdown);
   const checks = [];
   const add = (id, label, passed, detail) => checks.push({ id, label, passed: Boolean(passed), detail });
@@ -185,6 +193,15 @@ export function verifyReport(brief, markdown, { retrievedUrls = [], simulated = 
   const unretrieved = withUrl.filter(s => !retrieved.has(normalizeUrl(s.url))).map(s => s.n);
   add('provenance', 'Sources were actually retrieved during research', withUrl.length > 0 && !unretrieved.length,
     unretrieved.length ? `Not found in retrieval log: source ${unretrieved.join(', ')}` : `${withUrl.length} of ${withUrl.length} matched the retrieval log`);
+
+  // Support: the producer must show, for every source, a passage it actually quoted from that page.
+  // Only checked when the producer reports evidence; every production adapter does.
+  if (Array.isArray(evidence)) {
+    const quoted = new Set(evidence.filter(e => e && typeof e.quote === 'string' && e.quote.trim().length >= 20).map(e => normalizeUrl(e.url)).filter(Boolean));
+    const unbacked = withUrl.filter(s => !quoted.has(normalizeUrl(s.url))).map(s => s.n);
+    add('support', 'Every source backs a statement with quoted text', withUrl.length > 0 && !unbacked.length,
+      unbacked.length ? `No quoted passage for source ${unbacked.join(', ')}` : `${withUrl.length} of ${withUrl.length} sources have quoted passages`);
+  }
 
   const unsupported = r.paragraphs.filter(p => /\d/.test(p.replace(CITE, '')) && /(\d+(\.\d+)?\s?%|\$\s?\d|\b\d{2,}\b)/.test(p.replace(CITE, '')) && !HAS_CITE.test(p));
   add('figures', 'Every paragraph with figures carries a citation', !unsupported.length, unsupported.length ? `${unsupported.length} paragraph(s) state figures without a citation` : 'All figures cited');

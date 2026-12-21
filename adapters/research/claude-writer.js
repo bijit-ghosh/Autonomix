@@ -50,19 +50,26 @@ function addUsage(total, message) {
   total.requests += 1;
 }
 
-/** URLs the provider actually returned from searches, plus any it attached as citations. */
-function collectUrls(message, into) {
+/**
+ * URLs the provider actually returned from searches, plus any it attached as citations, and the
+ * passages it quoted from them (`cited_text` on web search citations): the evidence the support check reads.
+ */
+function collectSources(message, into, evidence) {
   for (const block of message.content || []) {
     if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) for (const r of block.content) if (r?.url) into.add(r.url);
-    if (block.type === 'text' && Array.isArray(block.citations)) for (const c of block.citations) if (c?.url) into.add(c.url);
+    if (block.type === 'text' && Array.isArray(block.citations)) for (const c of block.citations) {
+      if (c?.url) into.add(c.url);
+      if (c?.url && typeof c.cited_text === 'string' && c.cited_text.trim()) evidence.push({ url: c.url, quote: c.cited_text.trim().slice(0, 600) });
+    }
   }
 }
 
 const reportText = message => (message.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
 
 export function createClaudeWriterAdapter({ client = new Anthropic(), model = DEFAULT_RESEARCH_MODEL, fallbackModel = DEFAULT_FALLBACK_MODEL, effort = 'high', timeoutMs = 15 * 60_000, maxResumes = 3 } = {}) {
-  // The provider has no lookup by our idempotency key, so results are remembered in-process.
-  // After a restart an interrupted call is unknown and must be resolved by hand from the provider console.
+  // The provider has no lookup by our idempotency key. Results are deduplicated in-process here, and the
+  // runtime saves every finished result to the database before recording it, so a restart after a call
+  // finished recovers it. A call still running when the process stopped stays unknown until resolved by hand.
   const results = new Map();
 
   async function run(intent) {
@@ -70,6 +77,7 @@ export function createClaudeWriterAdapter({ client = new Anthropic(), model = DE
     const rates = task.rates || DEFAULT_RATES;
     const usage = { attempts: [], searches: 0, requests: 0 };
     const urls = new Set();
+    const evidence = [];
     const messages = [{ role: 'user', content: briefMessage(task) }];
     let container;
     let finalMessage = null;
@@ -90,7 +98,7 @@ export function createClaudeWriterAdapter({ client = new Anthropic(), model = DE
         });
         const message = await stream.finalMessage();
         addUsage(usage, message);
-        collectUrls(message, urls);
+        collectSources(message, urls, evidence);
         if (message.container?.id) container = message.container.id;
         finalMessage = message;
         if (message.stop_reason !== 'pause_turn') break;
@@ -106,7 +114,7 @@ export function createClaudeWriterAdapter({ client = new Anthropic(), model = DE
       if (error instanceof Anthropic.AnthropicError && usage.requests === 0) return { outcome: 'rejected', actualCost: 0, note: `Provider client not usable: ${error.message}`.slice(0, 300), usage };
       throw error;
     }
-    const base = { actualCost: cost(), usage, model: finalMessage?.model || model, retrievedUrls: [...urls], providerRef: `claude-writer:${intent.id}` };
+    const base = { actualCost: cost(), usage, model: finalMessage?.model || model, retrievedUrls: [...urls], evidence, providerRef: `claude-writer:${intent.id}` };
     if (!finalMessage) return { outcome: 'rejected', note: 'Request budget exhausted before the provider answered.', ...base };
     if (finalMessage.stop_reason === 'refusal') return { outcome: 'rejected', note: `Provider declined the brief (${finalMessage.stop_details?.category || 'no category'}).`, ...base };
     if (finalMessage.stop_reason === 'max_tokens') return { outcome: 'rejected', note: 'Report was cut off at the output limit.', ...base };
