@@ -4,23 +4,27 @@ Three compact views. HTML sources use the user-selected **default light** diagra
 
 | View | Editable visual | Status |
 | --- | --- | --- |
-| Runtime | [runtime.html](runtime.html) | Implemented sandbox; tier helper is standalone |
-| Economic cycle | [economic-cycle.html](economic-cycle.html) | Target execution protocol |
-| Autonomy | [autonomy.html](autonomy.html) | Target permissions; evaluator exists, live grant service does not |
+| Runtime | [runtime.html](runtime.html) | HTML visual shows v0.1; Mermaid below is current (1.0) |
+| Economic cycle | [economic-cycle.html](economic-cycle.html) | Implemented in simulation (1.0) |
+| Autonomy | [autonomy.html](autonomy.html) | T0→T1 grants implemented; T2/T3 require live evidence |
 
-## 1. Runtime today
+The HTML visuals predate 1.0 and have not been regenerated; regenerate them with the pinned diagram-design skill when requested.
+
+## 1. Runtime today (1.0)
 
 ```mermaid
 flowchart LR
-  UI[Operator console] --> API[HTTP actions]
-  API --> Adapter[SQLite adapter]
-  Adapter --> Core[Domain rules]
-  Core --> Adapter
-  Adapter --> DB[(State snapshot)]
-  Tier[Standalone tier evaluator: not wired to execution]
+  UI[Authenticated console] --> API[HTTP API + roles]
+  API --> Runtime[Intent runtime + autopilot]
+  Runtime --> Exec[Simulated execution adapter]
+  API --> Store[SQLite adapter]
+  Runtime --> Store
+  Store --> Core[core engine: ledger, intents, breakers, grants]
+  Core --> Tier[Tier evaluator]
+  Store --> DB[(Journal + audit hash chains)]
 ```
 
-## 2. Target economic cycle
+## 2. Economic cycle (implemented in simulation)
 
 ```mermaid
 flowchart LR
@@ -35,7 +39,7 @@ flowchart LR
 
 Unknown outcomes retain reservations. Retry with the same identity after reconciliation; a local rollback cannot undo an external payment. See [economic mechanics](../ECONOMIC_MECHANICS.md).
 
-## 3. Target autonomy path
+## 3. Autonomy path (T0→T1 implemented)
 
 ```mermaid
 stateDiagram-v2

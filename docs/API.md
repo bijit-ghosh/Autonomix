@@ -1,27 +1,71 @@
-# Sandbox HTTP API
+# HTTP API (v1.0)
 
-The API is unauthenticated and intended for a single-operator local sandbox. Money fields are integer cents, not floating-point dollars. Successful mutations return the entire updated state. Errors return `{ "error": "message" }` with an appropriate HTTP status.
+All routes are under `/api`. Money fields are integer USD cents. Mutations return the full presented workspace state unless noted. Errors return `{ "error": "message", "requestId": "…" }` (plus `details` for refused grants) with an appropriate status: 400 invalid input, 401 unauthenticated, 403 forbidden role or cross-origin write, 404 unknown resource, 409 invalid state transition, 413 oversized body (32 KiB limit), 423 workspace frozen, 429 rate limited.
 
-| Method | Path | Request body / purpose |
-| --- | --- | --- |
-| GET | `/api/health` | Liveness and simulation mode |
-| GET | `/api/state` | Agents, treasury, settings, ledger, proposals, events, tick and summary |
-| POST | `/api/agents` | `{name, strategy, budget, dailyLimit}` |
-| POST | `/api/agents/:id/pause` | Pause agent |
-| POST | `/api/agents/:id/resume` | Resume agent |
-| POST | `/api/simulate` | Attempt one cycle for each active agent. Optional body `{"scenario":"normal"|"downturn"}`. `downturn` cuts revenue to 20% and doubles expenses; an agent with 3 consecutive loss-making cycles is paused automatically and its autonomy label drops by one (minimum 0). |
-| POST | `/api/proposals/:id/approve` | Apply bounded simulated improvement once |
-| POST | `/api/proposals/:id/reject` | Reject pending proposal |
-| POST | `/api/settings` | `{reserveFloor, dailySpendLimit}`; both required |
+## Authentication
 
-Example: allocate $1,000 with a $100 daily cap:
+Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUTONOMIX_SECURE_COOKIES=true`). Integrations send `Authorization: Bearer axk_…` API keys. Cross-origin browser writes are rejected. Roles are ordered **viewer < auditor < operator < owner**; API keys can be at most operator.
+
+| Method | Path | Role | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health` | public | Liveness, version, `mode: simulation` |
+| GET | `/ready` | public | Database readiness; adapter name; `liveAdapters: false` |
+| GET | `/auth/status` | public | `needsSetup`, signup flag, current user and organization |
+| POST | `/auth/setup` | public, once | `{email, password, name?, orgName?}` creates the first owner + workspace |
+| POST | `/auth/register` | public if `AUTONOMIX_ALLOW_SIGNUP=true` | New organization (tenant) and owner |
+| POST | `/auth/login` | public, rate limited | `{email, password}` |
+| POST | `/auth/logout` | any | Ends the session |
+| POST | `/auth/password` | any user | `{current, next}`; ends all sessions |
+
+## Workspace and operations
+
+| Method | Path | Role | Body / purpose |
+| --- | --- | --- | --- |
+| GET | `/state` | viewer | Agents (with autonomy report), treasury, accounts, ledger tail, intents, grants, proposals, contracts, events, summary |
+| GET | `/scenarios` | viewer | Market scenarios |
+| POST | `/agents` | owner | `{name, strategy, budget, dailyLimit}` |
+| POST | `/agents/:id/pause` · `/resume` | operator | Pause or resume |
+| POST | `/agents/:id/allocate` · `/withdraw` | owner | `{amount}` treasury ↔ agent transfer |
+| POST | `/agents/:id/adjust` | owner | `{amount, memo}` reversible manual correction |
+| POST | `/agents/:id/rollback` | operator | Restore the previous behavior version (as a new version) |
+| GET | `/agents/:id/autonomy` | viewer | Evaluator report: decision, eligible/authorized tier, evidence, reasons |
+| POST | `/agents/:id/grants` | owner | `{toTier, expiresInDays?}`; refused (409 with `details.report`) unless the evaluator returns `promote` |
+| POST | `/grants/:id/revoke` | owner | `{reason?}` |
+| POST | `/simulate` | operator | `{scenario?, cycles? (1–50)}` runs full intent cycles |
+| POST | `/reconcile` | operator | Looks up every unknown outcome with the adapter |
+| POST | `/proposals` | operator | `{agentId, title, description?, priceFactor?, costFactor?, qualityDelta?}` |
+| POST | `/proposals/:id/evaluate` · `/approve` · `/reject` | operator | Approval requires a passing evaluation; deploys a canary |
+| POST | `/settings` | owner | Any of `{reserveFloor, dailySpendLimit, maxUnknownExposure, cyclesPerDay, autopilotEnabled, autopilotIntervalSec}` |
+| POST | `/freeze` | operator | `{reason?}` emergency stop |
+| POST | `/unfreeze` | owner | `{reason}` required |
+| POST | `/treasury/fund` | owner | `{amount, memo?}` owner capital (equity, not revenue) |
+| POST | `/journal/:entryId/reverse` | owner | Reverse a manual adjustment or capital injection |
+| POST | `/contracts` | owner | `{parentId, childId, amount, deliverable, deadlineCycles?}` escrowed subcontract |
+| POST | `/contracts/:id/accept` · `/dispute` | owner | Release to child or return to parent |
+| POST | `/benchmarks` | operator | `{shock, cycles, seeds}`; returns results, does not change state |
+
+## Ledger, audit and administration
+
+| Method | Path | Role | Purpose |
+| --- | --- | --- | --- |
+| GET | `/journal?limit&offset&agentId` | viewer | Paged journal entries with hashes |
+| GET | `/journal/export.csv` | auditor | Line-level debit/credit export (formula-injection safe) |
+| GET | `/audit?limit&offset` | auditor | Hash-chained audit records |
+| GET | `/audit/verify` | auditor | Recompute both chains and rebuild balances from the journal |
+| GET | `/audit/export.json` | auditor | Evidence bundle: verification, audit log, journal |
+| GET/POST | `/users` | owner | List / invite `{email, name?, role}` (returns a one-time temporary password) |
+| PATCH | `/users/:id` | owner | `{role?, disabled?}`; cannot change yourself; one active owner minimum |
+| GET/POST | `/api-keys` | owner | List / create `{name, role}` (key shown once) |
+| POST | `/api-keys/:id/revoke` | owner | Revoke |
+| GET | `/backup` | owner | Consistent SQLite snapshot download |
+| GET | `/metrics` | auditor or metrics token | Prometheus text format |
+
+Example:
 
 ```sh
-curl -X POST http://localhost:3000/api/agents \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Orion","strategy":"Data analysis","budget":100000,"dailyLimit":10000}'
+curl -X POST https://autonomix.example.com/api/simulate \
+  -H "Authorization: Bearer $AUTONOMIX_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"scenario":"cost-spike","cycles":5}'
 ```
 
-Amounts must be safe integers within configured input bounds. Names are 1–60 characters and strategies 1–160 characters after trimming. Invalid inputs return 400, unknown resources 404, repeated state transitions 409, and oversized JSON requests 413. JSON bodies are limited to 16 KiB. Writes with a supplied Origin from a different host are rejected with 403; this does not replace authentication or comprehensive CSRF protection.
-
-There is no API versioning, pagination, idempotency key support, tenant isolation, or external execution API yet. These are production evolution requirements, not supported contracts.
+The API is unversioned within 1.x; breaking changes will add a version prefix.

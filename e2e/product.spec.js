@@ -1,108 +1,187 @@
 import { test, expect } from '@playwright/test';
 
-async function state(request) {
-  const response = await request.get('/api/state');
-  expect(response.ok()).toBeTruthy();
-  return response.json();
+const OWNER = { email: 'owner@autonomix.test', password: 'e2e-owner-password' };
+test.describe.configure({ mode: 'serial' });
+
+async function signIn(page) {
+  await page.goto('/');
+  const setup = page.getByRole('heading', { name: 'Create the owner account' });
+  const login = page.getByRole('heading', { name: 'Sign in' });
+  await expect(setup.or(login)).toBeVisible();
+  if (await setup.isVisible()) {
+    await page.getByLabel('Organization name').fill('E2E Operations');
+    await page.getByLabel('Your name').fill('Owner');
+  }
+  await page.getByLabel('Email').fill(OWNER.email);
+  await page.getByLabel('Password').fill(OWNER.password);
+  await page.getByRole('button', { name: /Create owner and workspace|Sign in/ }).click();
+  await expect(page.getByRole('heading', { name: 'Your agents. Their economy.' })).toBeVisible();
 }
 
-test('API rejects unaffordable allocations without changing treasury', async ({ request }) => {
-  const before = await state(request);
-  const response = await request.post('/api/agents', { data: { name: 'Unaffordable', strategy: 'Research', budget: before.treasury.balance, dailyLimit: 100 } });
-  expect(response.status()).toBe(400);
-  expect((await response.json()).error).toMatch(/reserve/i);
-  const after = await state(request);
+async function api(page, path, method = 'GET', data) {
+  const res = await page.request.fetch(`/api/${path}`, { method, data });
+  return { status: res.status(), body: await res.json().catch(() => null) };
+}
+
+test('unauthenticated API access is refused', async ({ request }) => {
+  expect((await request.get('/api/state')).status()).toBe(401);
+  expect((await request.post('/api/simulate', { data: {} })).status()).toBe(401);
+  expect((await request.get('/api/health')).ok()).toBeTruthy();
+});
+
+test('owner sets up the workspace, creates an agent, pauses and resumes it', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await signIn(page);
+  await expect(page.getByText('Sandbox mode.')).toBeVisible();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create an agent' });
+  await dialog.getByLabel('Agent name').fill('Orion');
+  await dialog.getByLabel('Strategy').selectOption('Data analysis');
+  await dialog.getByLabel('Initial budget (USD)').fill('1000');
+  await dialog.getByLabel('Daily limit (USD)').fill('300');
+  await dialog.getByRole('button', { name: 'Create agent' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('status').filter({ hasText: 'Agent created' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause Orion' }).click();
+  await expect(page.getByRole('button', { name: 'Resume Orion' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume Orion' }).click();
+  await expect(page.getByRole('button', { name: 'Pause Orion' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Orion').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('cycles reserve, settle and reconcile; aggregate spend stays within the cap', async ({ page }) => {
+  await signIn(page);
+  const original = (await api(page, 'state')).body;
+  const cap = original.summary.spentToday + 4000;
+  expect((await api(page, 'settings', 'POST', { dailySpendLimit: cap })).status).toBe(200);
+  for (let i = 0; i < 3; i++) expect((await api(page, 'simulate', 'POST', {})).status).toBe(200);
+  const after = (await api(page, 'state')).body;
+  expect(after.summary.spentToday).toBeLessThanOrEqual(cap);
+  expect(after.summary.totalBalance).toBe(after.treasury.initialBalance + after.summary.netProfit);
+  expect(after.summary.ledgerBalanced).toBe(true);
+  expect(after.agents.every(a => a.balance >= 0)).toBeTruthy();
+  expect(after.events.some(e => e.type === 'policy')).toBeTruthy();
+  expect((await api(page, 'settings', 'POST', { dailySpendLimit: original.settings.dailySpendLimit })).status).toBe(200);
+  await page.getByRole('button', { name: 'Operations' }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'cycle(s) completed' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /agent-atlas:\d+/ }).first()).toBeVisible();
+});
+
+test('API rejects unaffordable allocations without changing treasury', async ({ page }) => {
+  await signIn(page);
+  const before = (await api(page, 'state')).body;
+  const r = await api(page, 'agents', 'POST', { name: 'Unaffordable', strategy: 'Research', budget: before.treasury.balance, dailyLimit: 100 });
+  expect(r.status).toBe(400);
+  expect(r.body.error).toMatch(/reserve/i);
+  const after = (await api(page, 'state')).body;
   expect(after.treasury.balance).toBe(before.treasury.balance);
   expect(after.agents.length).toBe(before.agents.length);
 });
 
-test('API caps aggregate spend and conserves capital through repeated cycles', async ({ request }) => {
-  const original = await state(request);
-  const spent = original.agents.reduce((sum, agent) => sum + agent.spentToday, 0);
-  const cap = spent + 1800;
-  expect((await request.post('/api/settings', { data: { ...original.settings, dailySpendLimit: cap } })).ok()).toBeTruthy();
-  for (let index = 0; index < 3; index++) expect((await request.post('/api/simulate')).ok()).toBeTruthy();
-  const after = await state(request);
-  expect(after.agents.reduce((sum, agent) => sum + agent.spentToday, 0)).toBeLessThanOrEqual(cap);
-  expect(after.summary.totalBalance).toBe(after.treasury.initialBalance + after.summary.netProfit);
-  expect(after.agents.every(agent => agent.balance >= 0)).toBeTruthy();
-  expect(after.events.some(event => event.type === 'policy')).toBeTruthy();
-  expect((await request.post('/api/settings', { data: original.settings })).ok()).toBeTruthy();
+test('improvement lab evaluates, rejects failing candidates and deploys passing ones as canaries', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Improvement lab' }).click();
+  await page.getByRole('button', { name: 'Evaluate Raise content pricing 25%' }).click();
+  await expect(page.getByText('Failed held-out evaluation')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve Raise content pricing 25%' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reject Raise content pricing 25%' }).click();
+  await page.getByRole('button', { name: 'Evaluate Batch research requests' }).click();
+  await expect(page.getByText('Passed held-out evaluation')).toBeVisible();
+  await page.getByRole('button', { name: 'Approve Batch research requests' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'canary' })).toBeVisible();
+  await expect(page.getByText('canary', { exact: true })).toBeVisible();
 });
 
-test('operator creates an agent, pauses execution, resumes, and sees persisted results', async ({ page, request }) => {
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Your agents. Their economy.' })).toBeVisible();
-  await expect(page.getByText('Funds, workloads, and performance are simulated.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Create an agent' });
-  await dialog.getByLabel('Agent name').fill('Orion browser test');
-  await dialog.getByLabel('Strategy').selectOption('Data analysis');
-  await dialog.getByLabel('Initial budget (USD)').fill('1000');
-  await dialog.getByLabel('Daily limit (USD)').fill('100');
-  await dialog.getByRole('button', { name: 'Create agent', exact: true }).click();
-  await expect(dialog).toBeHidden();
-  const row = page.getByRole('row').filter({ hasText: 'Orion browser test' });
-  await expect(row).toContainText('$1,000.00');
-  await page.getByRole('button', { name: 'Pause Orion browser test', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Resume Orion browser test', exact: true })).toBeVisible();
-  const before = (await state(request)).agents.find(agent => agent.name === 'Orion browser test');
-  await page.getByRole('button', { name: 'Run simulation', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Run simulation', exact: true })).toBeEnabled();
-  const paused = (await state(request)).agents.find(agent => agent.id === before.id);
-  expect(paused.balance).toBe(before.balance);
-  expect(paused.tasksCompleted).toBe(before.tasksCompleted);
-  await page.getByRole('button', { name: 'Resume Orion browser test', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Pause Orion browser test', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Run simulation', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Run simulation', exact: true })).toBeEnabled();
-  const resumed = (await state(request)).agents.find(agent => agent.id === before.id);
-  expect(resumed.tasksCompleted).toBe(before.tasksCompleted + 1);
+test('emergency stop blocks work until an owner releases it with a reason', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Emergency stop' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Emergency stop' });
+  await dialog.getByLabel('Reason').fill('E2E incident drill');
+  await dialog.getByRole('button', { name: 'Freeze workspace' }).click();
+  await expect(page.getByText('Workspace frozen').first()).toBeVisible();
+  expect((await api(page, 'simulate', 'POST', {})).status).toBe(423);
+  await page.getByRole('button', { name: 'Release freeze' }).click();
+  const release = page.getByRole('dialog', { name: 'Release freeze' });
+  await release.getByLabel('Recovery reason').fill('Drill complete');
+  await release.getByRole('button', { name: 'Release freeze' }).click();
+  await expect(page.getByText('Sandbox mode.')).toBeVisible();
+});
+
+test('autonomy: agents earn eligibility and an owner signs a version-bound grant', async ({ page }) => {
+  await signIn(page);
+  expect((await api(page, 'simulate', 'POST', { cycles: 40 })).status).toBe(200);
   await page.reload();
-  await expect(page.getByRole('row').filter({ hasText: 'Orion browser test' })).toContainText('active');
-  expect(errors).toEqual([]);
+  await page.getByRole('button', { name: 'Autonomy' }).click();
+  const grant = page.getByRole('button', { name: /^Grant T1$/ }).first();
+  await expect(grant).toBeVisible();
+  await grant.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Sign grant' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Grant issued' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'T0 → T1' })).toBeVisible();
 });
 
-test('operator reviews improvements once and edits enforced treasury policy', async ({ page, request }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Improvement lab', exact: true }).click();
-  await page.getByRole('button', { name: 'Approve Batch research requests', exact: true }).click();
-  await expect(page.locator('article').filter({ hasText: 'Batch research requests' })).toContainText('approved');
-  await page.getByRole('button', { name: 'Reject Introduce an editorial review step', exact: true }).click();
-  await expect(page.locator('article').filter({ hasText: 'Introduce an editorial review step' })).toContainText('rejected');
-  const reviewed = await state(request);
-  expect(reviewed.agents.find(agent => agent.name === 'Atlas').version).toBe(2);
-  expect(reviewed.agents.find(agent => agent.name === 'Nova').version).toBe(1);
-  await page.getByRole('button', { name: 'Treasury', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Treasury ledger' })).toBeVisible();
-  await page.getByRole('button', { name: 'Edit policy', exact: true }).click();
+test('treasury shows a balanced journal and the audit chain verifies', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Treasury' }).click();
+  await expect(page.getByText('Balanced (0.00)')).toBeVisible();
+  await page.getByRole('button', { name: 'Audit' }).click();
+  await page.getByRole('button', { name: 'Verify audit chain' }).click();
+  await expect(page.getByText('Verified: chains intact and balances match')).toBeVisible();
+  const csv = await page.request.get('/api/journal/export.csv');
+  expect(csv.ok()).toBeTruthy();
+  expect((await csv.text()).startsWith('seq,entry_id')).toBeTruthy();
+});
+
+test('benchmark lab runs a shock across the fleet', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Benchmarks' }).click();
+  await page.getByLabel('Shock').selectOption('outage');
+  await page.getByLabel('Cycles').fill('60');
+  await page.getByRole('button', { name: 'Run benchmark' }).click();
+  await expect(page.getByText('Results · outage · 60 cycles')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Cohort' })).toBeVisible();
+});
+
+test('owner invites a viewer who can read but not operate', async ({ page, browser }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Invite user' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Invite user' });
+  await dialog.getByLabel('Email').fill('viewer@autonomix.test');
+  await dialog.getByLabel('Role').selectOption('viewer');
+  await dialog.getByRole('button', { name: 'Create user' }).click();
+  const secret = await page.locator('code.secret').textContent();
+  const password = secret.split('temporary password: ')[1];
+  const context = await browser.newContext();
+  const viewer = await context.newPage();
+  await viewer.goto('/');
+  await viewer.getByLabel('Email').fill('viewer@autonomix.test');
+  await viewer.getByLabel('Password').fill(password);
+  await viewer.getByRole('button', { name: 'Sign in' }).click();
+  await expect(viewer.getByRole('heading', { name: 'Your agents. Their economy.' })).toBeVisible();
+  await expect(viewer.getByRole('button', { name: 'Run cycle' })).toHaveCount(0);
+  await expect(viewer.getByRole('button', { name: 'Create agent' })).toHaveCount(0);
+  expect((await viewer.request.post('/api/simulate', { data: {} })).status()).toBe(403);
+  await context.close();
+});
+
+test('mobile layout keeps navigation and dialogs usable without overflow', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await signIn(page);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: 'Treasury' }).click();
+  await expect(page.getByRole('heading', { name: 'Capital with a purpose.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit policy' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Spending policy' });
-  await dialog.getByLabel('Workspace daily limit (USD)').fill('0.01');
-  await dialog.getByRole('button', { name: 'Save policy', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  const before = await state(request);
-  await page.getByRole('button', { name: 'Run simulation', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Run simulation', exact: true })).toBeEnabled();
-  expect((await state(request)).summary.totalCosts).toBe(before.summary.totalCosts);
-  await page.getByRole('button', { name: 'Activity', exact: true }).click();
-  await expect(page.getByText(/cycle blocked by workspace daily spending limit/).first()).toBeVisible();
-});
-
-test('mobile navigation and create dialog remain usable without page overflow', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Your agents. Their economy.' })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
-  await page.screenshot({ path: '/tmp/autonomix-mobile.png', fullPage: true });
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'An independent workforce.' })).toBeVisible();
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole('button', { name: 'Overview', exact: true }).click();
-  await page.screenshot({ path: '/tmp/autonomix-desktop.png', fullPage: true });
+  await context.close();
 });

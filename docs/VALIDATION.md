@@ -1,20 +1,15 @@
 # Validation results
 
-Validated the local MVP build on December 6, 2026 with Node.js 24.22.3.
+Validated release 1.0.0 on December 21, 2026 with Node.js 24.
 
 | Check | Result |
 | --- | --- |
-| `npm test` | 17 backend/domain/API and autonomy/replay tests passed |
+| `npm test` | 49 unit, domain, API, persistence, tamper, recovery and tenant-isolation tests passed |
 | `npm run build` | Vite production build passed |
-| `npm run test:e2e` | 5 Playwright tests passed against the final production bundle |
-| `npm audit --json` | No known dependency vulnerabilities reported |
-| Desktop/mobile inspection | Reviewed 1440px desktop and 390px mobile screenshots; no mobile page overflow |
-| Production health | `/api/health` returned `status: ok`, `mode: simulation` on port 3000 |
+| `npm run test:e2e` | 11 Playwright tests passed against the production bundle (desktop and 390px mobile) |
+| `npm audit --omit=dev` | 0 known vulnerabilities |
+| Docker image | Built and readiness-checked in CI (`docker` job); no Docker daemon in the authoring container |
 
-Coverage includes capital reconciliation, atomic allocation rejection, nonnegative balances, spending caps, pause/resume, proposal terminal-state handling, persistence across store recreation, malformed requests, cross-origin rejection, agent creation through the browser, approval/rejection through the browser, policy editing, and mobile navigation/dialogs. A separate 1,000-cycle simulation stress check preserved reconciliation and spending constraints.
+Coverage includes: per-asset journal balancing; rebuild of balances from the journal; 300-cycle randomized invariant run; reservation before dispatch and release of unused reservation; duplicate outcome rejection; unknown-outcome holds and reconciliation; breaker freeze on unknown exposure; dispatch re-check on freeze and pause; emergency stop and owner-only release; spend, reserve and tier caps; simulated-day resets; role and actor permissions (agents and the scheduler cannot govern); evidence-gated, one-tier, expiring, revocable, version-bound grants; held-out evaluation, canary and automatic rollback; loss-streak pause; escrow accept/dispute/expiry; reversal rules; deterministic replay; first-run setup; login rate limit; API-key role ceiling; user disablement ending sessions; organization isolation; append-only triggers; tamper detection; crash recovery to unknown; adapter timeout to unknown; cross-origin, malformed and oversized requests; benchmark determinism.
 
-Browser checks use an isolated temporary SQLite database, so their mutations do not affect the preview workspace. GitHub Actions is configured but has not been run remotely. Source publication does not deploy a running service; this sandbox has not been publicly deployed.
-
-These checks establish sandbox behavior, not live financial correctness, independent security assurance, complete accessibility compliance, or real-world agent profitability. See [launch readiness](LAUNCH_READINESS.md).
-
-The architecture refinement adds tested domain extraction, clock/ID injection and a standalone tier evaluator. Live grants, external integrations, full runtime replay and adapter conformance suites remain unimplemented.
+These checks establish simulation-platform behavior, not live financial correctness, independent security assurance or real-world agent profitability. See [launch readiness](LAUNCH_READINESS.md) and [maturity](MATURITY.md).

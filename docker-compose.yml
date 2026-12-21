@@ -1,0 +1,18 @@
+# Single-node deployment. Put a TLS-terminating proxy in front and set
+# AUTONOMIX_SECURE_COOKIES=true once it serves HTTPS.
+services:
+  autonomix:
+    build: .
+    image: autonomix:1.0.0
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      AUTONOMIX_SECURE_COOKIES: "false"
+      AUTONOMIX_TRUST_PROXY: "false"
+      AUTONOMIX_ALLOW_SIGNUP: "false"
+      LOG_LEVEL: info
+    volumes:
+      - autonomix-data:/data
+volumes:
+  autonomix-data:

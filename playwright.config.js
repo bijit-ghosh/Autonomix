@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dataDirectory = mkdtempSync(join(tmpdir(), 'autonomix-e2e-'));
-const executablePath = process.env.CHROMIUM_PATH || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/pw-browsers/chromium'].find(path => existsSync(path));
 
 export default defineConfig({
   testDir: './e2e',
@@ -21,6 +21,6 @@ export default defineConfig({
     command: 'node server/index.js',
     url: 'http://127.0.0.1:3100/api/health',
     reuseExistingServer: false,
-    env: { NODE_ENV: 'production', PORT: '3100', AUTONOMIX_DB_PATH: join(dataDirectory, 'state.sqlite') },
+    env: { NODE_ENV: 'production', PORT: '3100', AUTONOMIX_DB_PATH: join(dataDirectory, 'state.sqlite'), LOG_LEVEL: 'warn', AUTONOMIX_API_RATE: '5000' },
   },
 });

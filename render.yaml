@@ -1,0 +1,20 @@
+# Render Blueprint: one web service with a persistent disk for SQLite.
+services:
+  - type: web
+    name: autonomix
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/ready
+    disk:
+      name: autonomix-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: AUTONOMIX_SECURE_COOKIES
+        value: "true"
+      - key: AUTONOMIX_TRUST_PROXY
+        value: "1"
+      - key: AUTONOMIX_ALLOW_SIGNUP
+        value: "false"
+      - key: AUTONOMIX_METRICS_TOKEN
+        generateValue: true

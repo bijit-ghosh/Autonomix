@@ -2,51 +2,44 @@
 
 ## Operator walkthrough
 
-1. Start the app and open Overview. The initial workspace includes three seeded agents and simulated financial history.
-2. Create an agent with a name, strategy, initial budget, and daily spending limit. The server rejects invalid inputs, duplicate names, unaffordable allocations, and allocations below the treasury reserve floor.
-3. Run a simulation. Every active agent attempts one deterministic task. The engine checks cash, individual daily spend, workspace daily spend, and reserve coverage before recording an expense. It then credits simulated revenue.
-4. Pause an agent to prevent its next execution. Resume restores eligibility; neither action bypasses spending policy.
-5. Inspect Treasury to see ledger entries and edit reserve/daily caps. Counters reset at midnight UTC. Lowering a cap below spending already incurred blocks new spending; it does not reverse history.
-6. Review an improvement proposal. Approval increments the associated agent version and enables a fixed 10% simulated revenue uplift. Rejection leaves behavior unchanged. Reviewed proposals cannot be approved again.
-7. Inspect Activity for operations and policy blocks. Refreshing or restarting the server retains state in SQLite.
+1. **Set up.** The first visit creates the owner account and an organization workspace with three seeded agents. Owners invite operators, auditors and viewers in Settings, and create API keys for integrations.
+2. **Create an agent** with a strategy, budget and daily limit. The allocation is a journal transfer from treasury; the reserve floor applies. New agents start at Tier 0.
+3. **Run cycles** (Operations, or the header buttons). For each active agent the engine quotes a bounded worst-case cost, checks tier cap, agent cash, agent and workspace daily limits and the reserve floor, then **reserves** that amount. The runtime re-checks freeze, pause, breaker, version and grant state immediately before dispatch, calls the execution adapter outside any database transaction, and records the outcome: actual usage is expensed, unused reservation released, revenue and refunds posted.
+4. **Unknown outcomes** (provider timeout, crash mid-dispatch) stay reserved. Reconciliation looks them up; above the exposure limit the agent's breaker freezes.
+5. **Circuit breakers** move each agent between normal, conserve (cheaper routing), restricted (no new work, cool-down) and frozen, with hysteresis. Three consecutive losses pause the agent and lower its tier.
+6. **Improve.** Proposals come from operators or trailing analytics. Evaluate runs the candidate against the baseline on held-out seeds under four market conditions. Only passing candidates can be approved; approval deploys a 6-cycle canary that rolls back automatically on regression.
+7. **Earn autonomy.** The Autonomy page shows evidence and the evaluator's decision. When an agent is eligible, an owner signs a grant for exactly the next tier. Grants expire, can be revoked and are revoked when behavior changes.
+8. **Verify.** Treasury shows the chart of accounts and trial balance; Audit recomputes the hash chains and rebuilds balances from the journal, and exports evidence. The emergency stop freezes the workspace; only an owner can release it, with a recorded reason.
 
-## Request and persistence flow
+## Cycle sequence
 
 ```mermaid
 sequenceDiagram
-  actor Operator
-  participant UI as React console
-  participant API as Express API
-  participant Store as SQLite store
-  participant Engine as Economic engine
-  Operator->>UI: Run simulation
-  UI->>API: POST /api/simulate
-  API->>Store: dispatch(simulate)
-  Store->>Store: BEGIN IMMEDIATE and read state
-  Store->>Engine: mutate(state, action)
-  Engine->>Engine: Check policies and record outcomes
-  Engine-->>Store: New state or domain error
-  alt Success
-    Store->>Store: Write snapshot and COMMIT
-    Store-->>UI: Updated state and summary
-  else Rejected
-    Store->>Store: ROLLBACK
-    API-->>UI: Error response
+  participant API as API / scheduler
+  participant Store as SQLite store (tx)
+  participant Engine as core/engine
+  participant Adapter as Execution adapter
+  API->>Store: plan (tx): quote, check caps, reserve worst case
+  loop each intent
+    API->>Store: dispatch (tx): re-check freeze/pause/breaker/grant
+    API->>Adapter: execute(intent) — no open transaction
+    Adapter-->>API: succeeded | rejected | unknown (timeout ⇒ unknown)
+    API->>Store: record (tx): expense usage, release unused, post revenue/refund
   end
+  API->>Store: reconcile unknowns, closeCycle (breakers, canaries, grants, proposals)
 ```
 
 ## Financial model
 
-All amounts are integer USD cents. Treasury is unallocated capital. Agent balances are allocated capital, including their recorded profit or loss.
+All amounts are integer USD cents in a double-entry journal (debits positive, credits negative, each entry sums to zero).
 
 ```text
-total capital = treasury balance + sum(agent balances)
-net P&L       = sum(revenue) - sum(costs)
-total capital = initial capital + net P&L
+total capital = treasury + agent cash + reserved + escrow
+              = contributed capital + revenue − refunds − costs
 ```
 
-An allocation moves capital internally without increasing total capital. Expenses must be affordable before simulated receipts arrive. The runway number uses capital above reserve divided by the configured daily spending ceiling; it is not a revenue forecast.
+Owner capital is equity, not revenue. Allocations, withdrawals and escrow releases are internal transfers. Corrections are reversals. Runway = (capital − reserved − reserve floor) ÷ workspace daily cap.
 
 ## Boundaries
 
-There is no background autonomous scheduler: the operator triggers each cycle. Strategy labels do not invoke different models or external services. There are no private keys, blockchain transactions, model calls, customer messages, autonomous deployments, or code rewriting. Local records are mutable database state, not independently verifiable attestations. The API has no authentication; cross-origin rejection is a limited browser control, not an identity system.
+The execution adapter is a deterministic simulated market. There are no private keys, payments, model calls, customer messages or code deployment. Approval changes bounded price/compute/quality parameters only.

@@ -4,7 +4,7 @@
 
 The target is sustainable delivery of useful work under bounded liability: realized customer value and net operating contribution, with enough settled liquidity to honor commitments and continue operating. Gross revenue alone is not success. Capital injected by an owner is financing, not revenue; agent-to-agent transfers are not external demand; expected receipts cannot pay a bill that is due now.
 
-**Current status:** the sandbox keeps integer-cent balances and a transactional SQLite state snapshot. It enforces per-agent/workspace daily caps and a reserve floor, then records deterministic expense/revenue pairs. It has no double-entry journal, external settlement, reservations, live metering, custody, or automated model routing. This document specifies those production mechanisms.
+**Current status (1.0):** implemented in simulation — append-only double-entry journal (`core/ledger.js`), worst-case reservations before dispatch, durable intents with idempotency keys, unknown-outcome holds and reconciliation, the four-state compute-to-cash breaker with hysteresis and conserve routing, escrow as restricted cash, owner equity distinct from revenue, and reversals for corrections. Not implemented: multi-currency FX, external statement reconciliation, live metering, custody and the outbound truthfulness gate.
 
 ## Closed economic loop
 

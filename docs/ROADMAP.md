@@ -5,7 +5,7 @@ This is a capability roadmap, not a delivery-date commitment.
 | Milestone | Scope | Exit evidence |
 | --- | --- | --- |
 | 0 — Local sandbox (implemented) | Console, deterministic economy, caps, persistence, operator review | Domain/API/browser tests and reproducible build |
-| 1 — Hosted private beta | Authentication, organizations, permissions, migrations, backups, observability | Tenant isolation tests, restore drill, deployment checks |
+| 1 — Hosted platform (implemented in 1.0) | Authentication, organizations, roles, API keys, migrations, backups, metrics, containers; ledger, intents, grants, canaries, benchmarks | 49 unit/API + 11 browser tests, tenant isolation and tamper tests, CI container check |
 | 2 — Real economic work | One narrowly scoped revenue connector and compute provider, reconciled ledger, retries and idempotency | Realized receipts reconciled against all costs and liabilities |
 | 3 — Controlled assets | Explicit legal ownership/custody, isolated signer, allowlists, approval limits, emergency stop | Independent security review and sandbox transaction reconciliation |
 | 4 — Evaluated improvement | Versioned candidates, isolated evaluation, held-out benchmarks, canaries, rollback | Reproducible improvement evidence without permission escalation |

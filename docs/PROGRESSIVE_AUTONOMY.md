@@ -6,7 +6,7 @@ Autonomix should let an agent earn a larger, explicitly bounded operating envelo
 
 An agent has separate **behavior version**, **permission grant**, and **economic health** records. Improving a prompt or model does not expand permissions. Depositing additional capital does not prove competence. Passing a simulation does not prove live commercial reliability.
 
-**Current status:** the shipped console executes only operator-triggered simulation. Its `autonomy` display of L1/L2 is a legacy simulation label associated with a seeded improvement approval; it is not a live Tier 1/Tier 2 grant. All current console agents are Tier 0 for external capabilities. The proposed mechanism below must not be inferred from that label.
+**Current status (1.0):** grants are enforced in the control plane. Each agent has a `tier`; an owner can sign a grant only when `evaluateAutonomy` returns `promote` for exactly the next tier. Grants bind agent version and policy version, expire, are revocable, are revoked on behavior change, and are re-evaluated each cycle (failing gates demote). Tiers set per-task cost caps checked at reservation and re-checked at dispatch. Because evidence is simulated, T2 and T3 are unreachable by design. No tier grants live external capability.
 
 ## Tiers are ceilings, not blanket permissions
 
@@ -77,10 +77,8 @@ Candidate promotion and autonomy promotion are separate decisions. A candidate c
 
 Before enabling a live tier, tests must establish that missing/stale evidence denies promotion; hard breaches freeze; a promotion recommendation alone grants nothing; grants cannot skip tiers or exceed operator authorization; expired/revoked grants cannot execute; duplicate requests do not widen permissions; children remain inside aggregate parent limits; and recovery requires explicit approval. Every decision must have machine-readable reasons and replayable inputs.
 
-## Implemented evaluator and remaining enforcement
+## Implemented enforcement (1.0) and remaining work
 
-`core/autonomy.js` implements a pure `evaluateAutonomy` helper. It accepts caller-supplied time, current tier, versioned policy, evidence and optional authorization. It returns `hold`, `eligible`, `promote`, `demote` or `freeze`, with eligible/authorized tier recommendations and reasons. It checks sample/window minimums, margin, refunds, runway, evidence freshness, policy/version matching, critical flags and a one-tier promotion authorization.
+`core/autonomy.js` remains the pure decision function. `core/engine.js` adds the authority around it: grants are issued only by an authenticated owner (`core/permissions.js` rejects agents and the scheduler), only for one tier, only when the decision is `promote`; they record issuer, evidence, agent version, policy version and expiry. Evidence counts only reconciled simulated task outcomes under the current version — seed history, capital injections and internal transfers are excluded. Expiry and evidence failures demote; loss streaks pause and demote; an unknown outcome sets `reconciled: false`, which freezes promotion.
 
-This is a decision prototype, not a security boundary. `authorization.verified` and `currentTier` are trusted inputs, not authenticated by this function. It does not validate agent identity, maintain sticky freeze state, verify existing grant expiry, enforce scopes, perform statistically robust scoring, or implement recovery dwell times. The control plane must add those capabilities before any live adapter uses its output. In particular, clearing a freeze flag and calling the helper again is not an authorized recovery workflow.
-
-Tests cover the implemented subset; the broader acceptance criteria above remain release requirements. The current proposal-approval endpoint never calls this evaluator and never grants live permissions.
+Remaining before any live tier: live evidence ingestion, scope-level grants (counterparties, adapters), recovery dwell times and an externally anchored grant log.

@@ -6,14 +6,15 @@ Autonomix separates business decisions from provider integrations and from the a
 
 ## Implementation status
 
-| Layer | Present in this repository | Target, not yet implemented |
+| Layer | Implemented in 1.0 | Target, not yet implemented |
 | --- | --- | --- |
-| Console/API | React console, Express actions, simulated P&L and policy editing | Authenticated tenants, streaming telemetry, external emergency stop |
-| Domain | Provider-independent simulation rules; standalone autonomy evaluator | Durable SSA scheduler, normalized double-entry journal, production policy grants |
-| Persistence | SQLite adapter, transactional JSON state snapshot | Immutable postings, outbox, migrations, tenant isolation and recovery |
-| Ports | Documented integration contracts | Production SDK adapters and shared executable conformance suites |
-| Autonomy | Pure evaluator with tests; current runtime stays simulation-only | Trusted evidence ingestion and enforcement of authenticated, expiring grants |
-| Improvements | Fixed simulated uplift after operator review | Isolated candidate evaluation, canary rollout and rollback |
+| Console/API | Authenticated React console and API, roles, API keys, organizations, rate limits, CSP, emergency stop, metrics | SSO/MFA, streaming telemetry |
+| Domain | `core/engine.js`: journal postings, durable intents, breakers, grants, canaries, escrow; pure evaluator and market model | Truthfulness gate for outbound claims |
+| Persistence | Migrated SQLite schema: users, sessions, keys, per-org snapshots, append-only hash-chained journal and audit | Server database for horizontal scale; external anchoring |
+| Execution | Async runtime with reserve → dispatch → adapter → record transactions, timeouts to unknown, crash recovery, autopilot | Live provider adapters |
+| Ports | Simulated market adapter plus executable conformance checks (`adapters/execution/conformance.js`) | Production SDK adapters |
+| Autonomy | Evaluator wired to owner-signed, version-bound, expiring grants with automatic demotion; T2+ requires live evidence | Live evidence ingestion |
+| Improvements | Held-out evaluation, canary, automatic and manual rollback | Isolated real code/prompt candidates |
 
 A directory or interface specification is not a working integration. The console's legacy `autonomy` field denotes a sandbox improvement level, not the T0–T3 permission system.
 
@@ -47,14 +48,20 @@ The planner proposes actions; it does not possess signing keys or mutate permiss
 ```mermaid
 flowchart LR
   UI[src: React console] --> API[server/app.js]
-  API --> Compat[server/store.js compatibility export]
-  Compat --> SQLite[adapters/persistence/sqlite-store.js]
-  SQLite --> Core[core/economy.js]
-  SQLite --> DB[(SQLite snapshot)]
-  Tests[Core tests] --> Autonomy[core/autonomy.js]
+  API --> Runtime[server/runtime.js]
+  API --> Store[adapters/persistence/sqlite-store.js]
+  Runtime --> Store
+  Runtime --> Adapter[adapters/execution/sim-market.js]
+  Store --> Engine[core/engine.js]
+  Engine --> Ledger[core/ledger.js]
+  Engine --> Market[core/market.js]
+  Engine --> Eval[core/evaluation.js]
+  Engine --> Autonomy[core/autonomy.js]
+  Engine --> Perms[core/permissions.js]
+  Store --> DB[(SQLite: journal, audit, workspaces, identities)]
 ```
 
-`server/index.js` composes the runtime. `server/economy.js` and `server/store.js` retain compatibility exports while domain and persistence implementations move to their own modules. The standalone autonomy evaluator is not connected to external tools or the proposal approval endpoint. Business rules must not import HTTP frameworks, storage clients, model SDKs or payment SDKs; clocks and ID generation are provided at the runtime boundary.
+`server/index.js` composes the runtime. `core/` imports nothing outside `core/`; clocks and IDs are injected. The runtime wraps the reservation, dispatch and outcome recording in separate transactions so the adapter call happens outside any database transaction. `server/economy.js`, `server/store.js` and `core/economy.js` remain compatibility exports.
 
 ## Data ownership and authority
 
@@ -68,7 +75,7 @@ flowchart LR
 | Memory checkpoint | Runtime | Sensitive data encrypted/redacted; reference economic facts rather than rewriting them |
 | Evidence root | Audit service | Hash-linked records plus independently retained checkpoints |
 
-These are target responsibilities. Today one SQLite row holds the mutable sandbox state; it is neither a double-entry journal nor tamper-proof evidence.
+In 1.0 the journal and audit records are append-only rows (enforced by triggers) with hash chains; the per-organization snapshot is a cache that verification rebuilds from the journal. Grants are issued by owners in the control plane; candidates are evaluated by `core/evaluation.js`, which agents cannot modify. Hash chains detect modification relative to a trusted head; anchor head hashes externally to detect wholesale rewrites.
 
 ## Action lifecycle and failure mechanics
 
@@ -96,6 +103,6 @@ Context compaction may summarize narrative memory, but must preserve references 
 
 ## Extension rules
 
-A new adapter must implement a port and pass conformance checks for identity, quote bounds, cancellation, duplicate intent, unknown outcome and reconciliation. A new benchmark pack should supply manifests, shocks and scoring configuration without changing domain logic. These harnesses are planned; the current CI tests the shipped SQLite adapter and sandbox behaviors, plus the new core policy rules.
+A new adapter must implement a port and pass conformance checks for identity, quote bounds, cancellation, duplicate intent, unknown outcome and reconciliation. A new benchmark pack should supply manifests, shocks and scoring configuration without changing domain logic. The adapter conformance check and shock benchmark are implemented; CI runs unit, API, browser and container checks.
 
 Read [economic mechanics](ECONOMIC_MECHANICS.md), [progressive autonomy](PROGRESSIVE_AUTONOMY.md), [roadmap](ROADMAP.md), and [architecture decisions](adr/README.md) before implementing a live integration.
