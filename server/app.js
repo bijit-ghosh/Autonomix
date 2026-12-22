@@ -9,7 +9,7 @@ import { hasRole } from '../core/permissions.js';
 import { runBenchmark } from '../core/evaluation.js';
 import { SCENARIOS } from '../core/market.js';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 const WEBHOOK_TOLERANCE_SEC = 300;
 const COOKIE = 'ax_session';
 
@@ -166,7 +166,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
       job: { number: job.number, customer: job.customer, status: job.status, tier: job.brief.tier, question: job.brief.question, audience: job.brief.audience, sections: job.brief.sections,
         price: job.quote.price, createdAt: job.createdAt, payment: job.payment || null, delivery: job.delivery || null,
         report: visible && job.report?.markdown ? { markdown: job.report.markdown, simulated: !job.report.live, fingerprint: job.report.fingerprint, checksPassed: v ? v.checks.filter(c => c.passed).length : 0, checks: v ? v.checks.length : 0 } : null,
-        disputeReason: job.disputeReason || null },
+        disputeReason: job.disputeReason || null, template: job.brief.template || 'report', retainer: job.retainer ? { number: job.retainer.number, issue: job.retainer.issue, of: job.retainer.of } : null },
     };
   }
   app.get('/api/portal/:token', wrap((req, res) => { const { orgId, job } = portalJob(req); res.set('Cache-Control', 'no-store'); res.json(portalView(orgId, job)); }));
@@ -179,11 +179,13 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   app.post('/api/portal/:token/accept', wrap((req, res) => {
     const { orgId, job } = portalJob(req);
     store.dispatch(orgId, 'customerAccept', { jobId: job.id }, customerActor(job));
+    rt.flushSoon(orgId);
     res.json(portalView(orgId, store.raw(orgId).jobs.find(j => j.id === job.id)));
   }));
   app.post('/api/portal/:token/dispute', wrap((req, res) => {
     const { orgId, job } = portalJob(req);
     store.dispatch(orgId, 'customerDispute', { jobId: job.id, reason: req.body?.reason }, customerActor(job));
+    rt.flushSoon(orgId);
     res.json(portalView(orgId, store.raw(orgId).jobs.find(j => j.id === job.id)));
   }));
 
@@ -224,7 +226,8 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   const slim = (req, state) => ({ ...state, jobs: state.jobs.map(j => { const out = shapeJob(req, j); return j.report ? { ...out, report: { ...j.report, markdown: undefined, hasText: Boolean(j.report.markdown) } } : out; }) });
   const view = req => slim(req, store.get(org(req)));
   const jobFull = req => { const job = store.get(org(req)).jobs.find(j => j.id === req.params.id); if (!job) throw Object.assign(new Error('Job not found.'), { status: 404 }); return shapeJob(req, job); };
-  const act = (role, action, payloadOf = req => req.body || {}) => [need(role), wrap((req, res) => { store.dispatch(org(req), action, payloadOf(req), actor(req)); res.json(view(req)); })];
+  // Job events can queue customer messages; they are sent in the background right after the response.
+  const act = (role, action, payloadOf = req => req.body || {}) => [need(role), wrap((req, res) => { store.dispatch(org(req), action, payloadOf(req), actor(req)); rt.flushSoon(org(req)); res.json(view(req)); })];
 
   app.get('/api/state', need('viewer'), (req, res) => res.json(view(req)));
   app.get('/api/scenarios', need('viewer'), (_req, res) => res.json(Object.entries(SCENARIOS).map(([id, s]) => ({ id, ...s }))));
@@ -270,12 +273,13 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
       ['rates', 'Rate sheet reviewed against current provider prices', Boolean(v.pilot.ratesReviewedAt), 'Pilot policy → save the rate sheet after checking the provider price list.'],
       ['payments', 'Payment provider connected (signed webhook)', Boolean(cfg.paymentWebhookSecret), 'Set AUTONOMIX_PAYMENT_WEBHOOK_SECRET and point the provider at /api/webhooks/payments.'],
       ['twofactor', 'Every owner protects sign-in with two-factor', store.ownersWithTwoFactor(org(req)) > 0 && store.listUsers(org(req)).filter(u => u.role === 'owner' && !u.disabled).every(u => u.twoFactor), 'Settings → Two-factor sign-in.'],
+      ['email', 'Customer emails sent through a real email service', Boolean(rt.mail.live) && v.pilot.notifyCustomers === true, rt.mail.live ? 'Pilot policy → Email customers automatically.' : 'Set AUTONOMIX_EMAIL_API_URL, AUTONOMIX_EMAIL_API_KEY, AUTONOMIX_EMAIL_FROM and AUTONOMIX_PUBLIC_URL on the host, then turn customer emails on in the pilot policy.'],
       ['agent', 'Assigned agent meets the pilot tier', Boolean(agent) && agent.tier >= v.pilot.minTier, 'Earn and sign an autonomy grant, or adjust the pilot minimum tier.'],
       ['firstLive', 'First live job accepted by a customer', v.jobs.some(j => j.status === 'completed' && j.report?.live), 'Run one Brief job end to end with the live writer.'],
     ].map(([id, label, done, how]) => ({ id, label, done, how }));
     return { items, done: items.filter(i => i.done).length, total: items.length };
   }
-  app.get('/api/pilot', need('viewer'), (req, res) => { const v = view(req); res.json({ pilot: v.pilot, provider: rt.research(org(req)), tiers: v.tiers, readiness: readiness(req, v), payments: simulatedPayments() ? 'simulated' : 'provider' }); });
+  app.get('/api/pilot', need('viewer'), (req, res) => { const v = view(req); res.json({ pilot: v.pilot, provider: rt.research(org(req)), tiers: v.tiers, readiness: readiness(req, v), payments: simulatedPayments() ? 'simulated' : 'provider', mail: rt.mail }); });
   app.post('/api/pilot/settings', ...act('owner', 'pilotSettings'));
   app.get('/api/jobs', need('viewer'), (req, res) => res.json(view(req).jobs));
   app.get('/api/jobs/:id', need('viewer'), wrap((req, res) => res.json(jobFull(req))));
@@ -292,6 +296,15 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   app.post('/api/jobs/:id/accept', ...act('operator', 'customerAccept', req => ({ jobId: req.params.id })));
   app.post('/api/jobs/:id/dispute', ...act('operator', 'customerDispute', req => ({ ...req.body, jobId: req.params.id })));
   app.post('/api/jobs/:id/cancel', ...act('operator', 'cancelJob', req => ({ ...req.body, jobId: req.params.id })));
+  // Retainers: recurring jobs for one customer. Each issue is its own quote, payment and delivery.
+  app.post('/api/retainers', need('operator'), wrap(async (req, res) => { store.dispatch(org(req), 'createRetainer', req.body || {}, actor(req)); await rt.issueRetainers(org(req), actor(req)); res.status(201).json(view(req)); }));
+  app.post('/api/retainers/issue', need('operator'), wrap(async (req, res) => { await rt.issueRetainers(org(req), actor(req)); res.json(view(req)); }));
+  app.post('/api/retainers/:id/pause', ...act('operator', 'pauseRetainer', req => ({ retainerId: req.params.id })));
+  app.post('/api/retainers/:id/resume', need('operator'), wrap(async (req, res) => { store.dispatch(org(req), 'resumeRetainer', { retainerId: req.params.id }, actor(req)); await rt.issueRetainers(org(req), actor(req)); res.json(view(req)); }));
+  app.post('/api/retainers/:id/cancel', ...act('operator', 'cancelRetainer', req => ({ retainerId: req.params.id })));
+  // Customer messages: sent automatically; operators settle unknown outcomes and retry failures.
+  app.post('/api/messages/send', need('operator'), wrap(async (req, res) => { await rt.flushOutbox(org(req), actor(req)); res.json(view(req)); }));
+  app.post('/api/messages/:id/resolve', ...act('operator', 'resolveMessage', req => ({ ...req.body, messageId: req.params.id })));
   app.post('/api/intents/:id/resolve', ...act('owner', 'resolveUnknown', req => ({ ...req.body, intentId: req.params.id })));
 
   app.post('/api/benchmarks', need('operator'), wrap((req, res) => {

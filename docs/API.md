@@ -1,4 +1,4 @@
-# HTTP API (v1.2)
+# HTTP API (v1.3)
 
 All routes are under `/api`. Money fields are integer USD cents. Mutations return the full presented workspace state unless noted. Errors return `{ "error": "message", "requestId": "…" }` (plus `details` for refused grants) with an appropriate status: 400 invalid input, 401 unauthenticated, 403 forbidden role or cross-origin write, 404 unknown resource, 409 invalid state transition, 413 oversized body (32 KiB limit), 423 workspace frozen, 429 rate limited.
 
@@ -51,18 +51,25 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 
 | Method | Path | Role | Body / purpose |
 | --- | --- | --- | --- |
-| GET | `/pilot` | viewer | Pilot policy and totals, tier price list, which writer jobs will use (`provider`), `payments` (`simulated` or `provider`) and the computed go-live `readiness` checklist |
-| POST | `/pilot/settings` | owner | Any of `{enabled, agentId, minTier, totalBudget, maxJobCost, maxOpenJobs, maxAttempts, requireReview, reviewCosts: {brief?, standard?, deep?}, minMargin, liveProviderAllowed, rates}`. `reviewCost` (one value for every tier) is still accepted. Saving `rates` records `ratesReviewedAt` |
+| GET | `/pilot` | viewer | Pilot policy and totals, tier price list, which writer jobs will use (`provider`), `payments` (`simulated` or `provider`), `mail` (`{adapter, live, host, publicUrl}`) and the computed go-live `readiness` checklist |
+| POST | `/pilot/settings` | owner | Any of `{enabled, agentId, minTier, totalBudget, maxJobCost, maxOpenJobs, maxAttempts, requireReview, reviewCosts: {brief?, standard?, deep?}, minMargin, liveProviderAllowed, notifyCustomers, rates}`. `reviewCost` (one value for every tier) is still accepted. Saving `rates` records `ratesReviewedAt` |
 | GET | `/jobs` | viewer | Jobs without report text |
 | GET | `/jobs/:id` | viewer | One job with report text, checks and history |
 | GET | `/jobs/:id/report.md` | viewer | Report download |
-| POST | `/jobs` | operator | `{customer, customerEmail?, brief: {question, tier?, audience?, scope?, sections?}}` quotes a job and issues its customer link. Refused (409) below the pilot's minimum worst-case margin |
+| POST | `/jobs` | operator | `{customer, customerEmail?, brief: {question, tier?, template?, audience?, scope?, sections?}}` (`template`: `report`, `competitor`, `market` or `vendor`) quotes a job and issues its customer link. Refused (409) below the pilot's minimum worst-case margin |
 | POST | `/jobs/:id/fund` | operator | `{paymentRef, amount?}` records the prepayment (held as a liability) |
 | POST | `/jobs/:id/produce` | operator | Reserves the worst case and runs one production attempt |
 | POST | `/jobs/:id/approve` · `/revise` | operator | Human review; `/revise` takes `{note}`. Each decision charges the reviewer cost |
 | POST | `/jobs/:id/accept` · `/dispute` | operator | Recognise revenue, or `{reason}` refund in full |
 | POST | `/jobs/:id/cancel` | operator | `{reason}`; returns any held prepayment |
+| POST | `/retainers` | operator | `{customer, customerEmail?, brief, cadence: weekly\|monthly, issues: 1–24, discount?: 0–20, firstAt?}` creates a retainer and issues the first job if due (201) |
+| POST | `/retainers/issue` | operator | Issues every due retainer job now (the scheduler also does this) |
+| POST | `/retainers/:id/pause` · `/resume` · `/cancel` | operator | Resuming never back-fills missed periods; cancelling leaves open jobs running |
+| POST | `/messages/send` | operator | Sends queued customer emails now (normally automatic) |
+| POST | `/messages/:id/resolve` | operator | `{outcome}`: for an unknown message `sent`, `resend` or `drop`; for a failed or blocked one `resend` or `drop` |
 | POST | `/intents/:id/resolve` | owner | `{outcome, actualCost, evidence}` resolves an unknown outcome from provider records |
+
+`/state` also carries `templates`, `cadences`, `retainers` (with `monthlyValue`), `outbox` (customer messages; the link secret is never stored in them) and `pilot.economics` (`byTier`, `byTemplate`, `byChannel`) and `pilot.monthlyRecurring`.
 
 `/state` carries jobs without report text (`report.hasText` says whether text is stored). `job.portal.link` is the customer link path segment, shown to operators and owners only (`null` for viewers and auditors).
 

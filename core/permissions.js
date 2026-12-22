@@ -16,10 +16,14 @@ export const ACTION_ROLES = Object.freeze({
   createJob: 'operator', fundJob: 'operator', startJob: 'operator', approveDelivery: 'operator', returnForRevision: 'operator',
   customerAccept: 'operator', customerDispute: 'operator', cancelJob: 'operator',
   pilotSettings: 'owner', resolveUnknown: 'owner', paymentReceived: 'owner',
+  // Retainers and customer messages: operators run them; turning customer emails on is pilot policy (owner).
+  createRetainer: 'operator', pauseRetainer: 'operator', resumeRetainer: 'operator', cancelRetainer: 'operator', issueRetainers: 'operator',
+  sendMessage: 'operator', recordMessage: 'operator', resolveMessage: 'operator',
 });
 
 // Actions the background scheduler may run on its own; it never touches capital, policy or grants.
-const SYSTEM_ACTIONS = new Set(['plan', 'dispatch', 'record', 'reconcile', 'closeCycle']);
+// It may issue due retainer jobs (quotes only: no money moves) and send queued customer messages.
+const SYSTEM_ACTIONS = new Set(['plan', 'dispatch', 'record', 'reconcile', 'closeCycle', 'issueRetainers', 'sendMessage', 'recordMessage']);
 // A payment provider, through a verified webhook, may only confirm payments.
 const PROVIDER_ACTIONS = new Set(['paymentReceived']);
 // A customer, through the link issued for their job, may only accept or dispute that delivery.

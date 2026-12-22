@@ -6,10 +6,13 @@
 // the external call and the record step recovers the real outcome instead of leaving it unknown.
 import { createSimMarketAdapter } from '../adapters/execution/sim-market.js';
 import { createSimWriterAdapter } from '../adapters/research/sim-writer.js';
+import { createSimMailer } from '../adapters/notify/sim-mailer.js';
+import { randomBytes } from 'node:crypto';
 
 const SYSTEM = { kind: 'system', id: 'scheduler', label: 'scheduler' };
 
-export function createRuntime({ store, adapter = createSimMarketAdapter(), simWriter = createSimWriterAdapter(), liveWriter = null, log = () => {} }) {
+// Customer messages: one send per message id; a crash mid-send leaves it unknown, never resent automatically.
+export function createRuntime({ store, adapter = createSimMarketAdapter(), simWriter = createSimWriterAdapter(), liveWriter = null, mailer = createSimMailer(), publicUrl = '', log = () => {} }) {
   const adapters = new Map([[adapter.name, adapter], [simWriter.name, simWriter]]);
   if (liveWriter) adapters.set(liveWriter.name, liveWriter);
   const adapterFor = intent => adapters.get(intent.adapter) || adapter;
@@ -105,6 +108,58 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), simWr
     });
   }
 
+  /** Issues every due retainer job; the server mints a customer-link secret for each. */
+  function issueRetainers(orgId, actor = SYSTEM) {
+    return withLock(orgId, async () => {
+      const due = dueRetainers(orgId);
+      if (!due) return store.get(orgId);
+      const portalTokens = Array.from({ length: due }, () => randomBytes(24).toString('base64url'));
+      const state = store.dispatch(orgId, 'issueRetainers', { portalTokens }, actor);
+      flushSoon(orgId);
+      return state;
+    });
+  }
+  function dueRetainers(orgId) {
+    const at = Date.now();
+    return (store.raw(orgId).retainers || []).filter(r => r.status === 'active' && Date.parse(r.nextAt) <= at).length;
+  }
+
+  const linkFor = (orgId, job) => job?.portal?.token ? `${publicUrl.replace(/\/+$/, '')}/portal/${orgId}.${job.portal.token}` : 'ask us for your link';
+  /** Sends queued customer messages: authorize and mark sending (tx) → mailer (no tx) → save → record (tx). */
+  function flushOutbox(orgId, actor = SYSTEM) {
+    return withLock(orgId, async () => {
+      let sent = 0;
+      for (const queued of (store.raw(orgId).outbox || []).filter(m => m.status === 'pending').slice(0, 20)) {
+        const state = store.dispatch(orgId, 'sendMessage', { messageId: queued.id }, actor);
+        const m = state.outbox.find(x => x.id === queued.id);
+        if (m.status !== 'sending') continue;
+        const job = store.raw(orgId).jobs.find(j => j.id === m.jobId);
+        const result = store.providerResult?.(orgId, m.id) || await sendMail({ id: m.id, to: m.to, subject: m.subject, text: m.body.replaceAll('{link}', linkFor(orgId, job)) });
+        if (result.outcome !== 'unknown') store.saveProviderResult?.(orgId, m.id, mailer.name, result);
+        store.dispatch(orgId, 'recordMessage', { messageId: m.id, result }, actor);
+        if (result.outcome === 'sent') sent++;
+      }
+      stats.messagesSent = (stats.messagesSent || 0) + sent;
+      return sent;
+    });
+  }
+  async function sendMail(message) {
+    let timeout;
+    try {
+      return await Promise.race([mailer.send(message), new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('mailer timeout')), mailer.timeoutMs || 5000); })]);
+    } catch (error) {
+      stats.adapterErrors++;
+      log('warn', 'mailer_error', { messageId: message.id, error: error.message });
+      return { outcome: 'unknown', error: 'The mail provider did not answer in time.', adapter: mailer.name };
+    } finally { clearTimeout(timeout); }
+  }
+  const pendingMail = orgId => (store.raw(orgId).outbox || []).some(m => m.status === 'pending');
+  /** Sends queued messages in the background after a request, without delaying the response. */
+  function flushSoon(orgId) {
+    if (!pendingMail(orgId)) return;
+    setTimeout(() => { flushOutbox(orgId).catch(error => log('warn', 'outbox_flush_failed', { orgId, error: error.message })); }, 0);
+  }
+
   function reconcile(orgId, actor = SYSTEM) {
     return withLock(orgId, async () => { await reconcileUnlocked(orgId, actor); store.dispatch(orgId, 'closeCycle', {}, actor); return store.get(orgId); });
   }
@@ -125,11 +180,26 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), simWr
         else if (intent.status === 'reserved') { store.dispatch(orgId, 'dispatch', { intentId: intent.id }, SYSTEM); const s = store.raw(orgId).intents.find(i => i.id === intent.id); if (s.status === 'dispatched') { store.dispatch(orgId, 'record', { intentId: intent.id, result: { outcome: 'unknown' } }, SYSTEM); recovered++; } }
       }
     }
-    if (recovered || restored) log('warn', 'recovered_interrupted_intents', { unknown: recovered, restoredFromSavedResult: restored });
-    return recovered + restored;
+    let mail = 0;
+    for (const orgId of store.orgIds()) {
+      for (const m of store.raw(orgId).outbox || []) {
+        if (m.status !== 'sending') continue;
+        const saved = store.providerResult?.(orgId, m.id);
+        store.dispatch(orgId, 'recordMessage', { messageId: m.id, result: saved || { outcome: 'unknown', error: 'The server stopped while this message was being sent.' } }, SYSTEM);
+        mail++;
+      }
+    }
+    if (recovered || restored || mail) log('warn', 'recovered_interrupted_intents', { unknown: recovered, restoredFromSavedResult: restored, messages: mail });
+    return recovered + restored + mail;
   }
 
   async function tick() {
+    for (const orgId of store.orgIds()) {
+      try {
+        if (dueRetainers(orgId)) await issueRetainers(orgId);
+        if (pendingMail(orgId)) await flushOutbox(orgId);
+      } catch (error) { log('warn', 'scheduler_failed', { orgId, error: error.message }); }
+    }
     for (const orgId of store.orgIds()) {
       const s = store.raw(orgId);
       if (!s.settings.autopilotEnabled || s.frozen.active) continue;
@@ -142,7 +212,8 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), simWr
   }
 
   return {
-    adapter, stats, runCycle, runJob, reconcile, recover, liveResearchConfigured: Boolean(liveWriter),
+    adapter, stats, runCycle, runJob, reconcile, recover, issueRetainers, flushOutbox, flushSoon, liveResearchConfigured: Boolean(liveWriter),
+    mail: { adapter: mailer.name, live: Boolean(mailer.live), host: mailer.host || null, publicUrl: publicUrl || null },
     research: orgId => { const w = researchWriter(orgId); return { writer: w.name, live: w.live, liveConfigured: Boolean(liveWriter), model: liveWriter?.model || null }; },
     start(intervalMs = 1000) { if (!timer) { timer = setInterval(() => { tick().catch(() => {}); }, intervalMs); timer.unref?.(); } },
     stop() { clearInterval(timer); timer = null; },

@@ -23,6 +23,17 @@ export const DEFAULT_REVIEW_COSTS = Object.freeze(Object.fromEntries(Object.entr
 export const DEFAULT_SECTIONS = Object.freeze(['Summary', 'Findings', 'Risks and limitations', 'Sources']);
 
 /**
+ * Job templates: repeatable deliverables with a fixed section outline. The template only shapes the
+ * brief; tiers still set price, length and source minimums, so every template is checked the same way.
+ */
+export const TEMPLATES = Object.freeze({
+  report: { label: 'Research report', description: 'Answers one business question with cited evidence.', sections: DEFAULT_SECTIONS },
+  competitor: { label: 'Competitor watch', description: 'What named competitors changed and what it means for the customer. Suits a weekly or monthly retainer.', sections: ['Summary', 'Competitor moves', 'What it means for you', 'Watch list', 'Sources'] },
+  market: { label: 'Market scan', description: 'Size, growth, key players and trends in one market.', sections: ['Summary', 'Market size and growth', 'Key players', 'Trends', 'Risks and limitations', 'Sources'] },
+  vendor: { label: 'Vendor comparison', description: 'Compares named options against the customer\'s criteria and recommends one.', sections: ['Summary', 'Options compared', 'Recommendation', 'Risks and limitations', 'Sources'] },
+});
+
+/**
  * Provider price sheet used for quotes, in cents per million tokens (and cents per search).
  * These are configuration, not facts about any provider: the owner sets them from the
  * provider's current price list. `fallback` rates price a second model that may run when
@@ -54,14 +65,16 @@ export function validateBrief(input = {}) {
   const question = str(input.question, 'Research question', 600, 15);
   const audience = input.audience === undefined ? 'Business decision makers' : str(input.audience, 'Audience', 120);
   const scope = input.scope === undefined ? '' : str(input.scope, 'Scope notes', 600, 0);
-  let sections = Array.isArray(input.sections) && input.sections.length ? input.sections : DEFAULT_SECTIONS;
+  const template = input.template === undefined || input.template === '' ? 'report' : input.template;
+  if (!Object.hasOwn(TEMPLATES, template)) throw new ResearchError(`Template must be one of: ${Object.keys(TEMPLATES).join(', ')}.`);
+  let sections = Array.isArray(input.sections) && input.sections.length ? input.sections : TEMPLATES[template].sections;
   sections = sections.map(s => str(s, 'Section heading', 60));
   if (sections.length > 8) throw new ResearchError('A brief can require at most 8 sections.');
   if (!sections.some(s => s.toLowerCase() === 'sources')) sections = [...sections, 'Sources'];
   const seen = new Set();
   for (const s of sections) { const k = s.toLowerCase(); if (seen.has(k)) throw new ResearchError('Section headings must be unique.'); seen.add(k); }
   const spec = REPORT_TIERS[tier];
-  return { tier, question, audience, scope, sections, maxWords: spec.maxWords, minWords: spec.minWords, minSources: spec.minSources, maxSearches: spec.maxSearches };
+  return { tier, template, question, audience, scope, sections, maxWords: spec.maxWords, minWords: spec.minWords, minSources: spec.minSources, maxSearches: spec.maxSearches };
 }
 
 /** Validates a rate sheet supplied by an owner. All values are nonnegative integers. */

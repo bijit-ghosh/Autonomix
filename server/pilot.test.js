@@ -6,13 +6,14 @@ import { createRuntime } from './runtime.js';
 import { createHmac } from 'node:crypto';
 import { createSimWriterAdapter, writeSimReport } from '../adapters/research/sim-writer.js';
 import { hotp, counterAt, base32Decode, verifyTotp } from '../adapters/identity/totp.js';
+import { createSimMailer } from '../adapters/notify/sim-mailer.js';
 
 const PASSWORD = 'correct-horse-battery';
 const QUESTION = 'How are mid-size firms budgeting for AI agent spend controls?';
 
-async function fixture(fn, { liveWriter = null, config = {}, simWriter = createSimWriterAdapter({ unknownRate: 0, defectRate: 0 }) } = {}) {
+async function fixture(fn, { liveWriter = null, config = {}, simWriter = createSimWriterAdapter({ unknownRate: 0, defectRate: 0 }), mailer = createSimMailer(), publicUrl = 'https://reports.example.test' } = {}) {
   const store = createStore(':memory:');
-  const runtime = createRuntime({ store, simWriter, liveWriter });
+  const runtime = createRuntime({ store, simWriter, liveWriter, mailer, publicUrl });
   const server = createApp({ store, runtime, config }).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -32,7 +33,7 @@ async function fixture(fn, { liveWriter = null, config = {}, simWriter = createS
   };
   const owner = client();
   assert.equal((await owner.post('/api/auth/setup', { email: 'owner@example.com', password: PASSWORD, orgName: 'Acme' })).status, 201);
-  try { await fn({ owner, client, store, runtime, base }); } finally { await runtime.idle(); await new Promise(resolve => server.close(resolve)); store.close(); }
+  try { await fn({ owner, client, store, runtime, base, mailer }); } finally { await runtime.idle(); await new Promise(resolve => server.close(resolve)); store.close(); }
 }
 
 async function fundedJob(c) {
@@ -223,4 +224,66 @@ test('a finished provider result survives a crash before it was recorded', () =>
   const after = store.raw(orgId);
   assert.equal(after.intents.find(i => i.id === intent.id).status, 'closed');
   assert.equal(after.jobs.find(j => j.id === job.id).status, 'in_review', 'recovered from the saved result, not marked unknown');
+}));
+
+// ---- v1.3: retainers and customer emails ------------------------------------------
+
+test('a retainer created over HTTP issues its first job at once, with its own customer link', () => fixture(async ({ owner, client }) => {
+  await owner.json('POST', '/api/pilot/settings', { minTier: 0 });
+  const res = await owner.post('/api/retainers', { customer: 'Northwind Ltd', customerEmail: 'buyer@northwind.test', brief: { question: QUESTION, tier: 'brief', template: 'competitor' }, cadence: 'weekly', issues: 4, discount: 10 });
+  assert.equal(res.status, 201);
+  const state = await res.json();
+  assert.equal(state.retainers[0].issued, 1);
+  assert.equal(state.retainers[0].monthlyValue, Math.round(4_410 * 52 / 12));
+  const job = state.jobs[0];
+  assert.equal(job.brief.template, 'competitor');
+  assert.equal(job.quote.price, 4_410);
+  assert.ok(job.portal.link, 'each issue has its own customer link');
+  const portal = await (await client().get(`/api/portal/${job.portal.link}`)).json();
+  assert.deepEqual(portal.job.retainer, { number: 1, issue: 1, of: 4 });
+  assert.equal((await owner.json('POST', '/api/retainers/issue')).jobs.length, 1, 'the next issue is not due yet');
+  assert.equal((await owner.json('POST', `/api/retainers/${state.retainers[0].id}/pause`)).retainers[0].status, 'paused');
+}));
+
+test('customer emails are sent with the link filled in, and only when the owner turned them on', () => fixture(async ({ owner, runtime, store, mailer }) => {
+  await owner.json('POST', '/api/pilot/settings', { minTier: 0 });
+  await owner.json('POST', '/api/jobs', { customer: 'Quiet Ltd', customerEmail: 'quiet@example.test', brief: { question: QUESTION, tier: 'brief' } });
+  await runtime.idle();
+  assert.equal(mailer.sent.length, 0, 'off by default');
+  await owner.json('POST', '/api/pilot/settings', { notifyCustomers: true });
+  const state = await owner.json('POST', '/api/jobs', { customer: 'Northwind Ltd', customerEmail: 'buyer@northwind.test', brief: { question: QUESTION, tier: 'brief' } });
+  const orgId = store.orgIds()[0];
+  await new Promise(r => setTimeout(r, 20)); await runtime.idle();
+  assert.equal(mailer.sent.length, 1);
+  const mail = mailer.sent[0];
+  assert.equal(mail.to, 'buyer@northwind.test');
+  assert.ok(mail.text.includes(`https://reports.example.test/portal/${state.jobs[0].portal.link}`), 'the real customer link is filled in at send time');
+  const after = await owner.json('GET', '/api/state');
+  assert.equal(after.outbox[0].status, 'sent');
+  assert.equal(after.outbox[0].simulated, true);
+  assert.ok(!JSON.stringify(store.raw(orgId).outbox).includes(state.jobs[0].portal.link.split('.')[1]), 'the stored message never holds the link secret');
+  const pilot = await owner.json('GET', '/api/pilot');
+  assert.equal(pilot.mail.live, false);
+  assert.equal(pilot.readiness.items.find(i => i.id === 'email').done, false, 'simulated mail does not count as go-live ready');
+}));
+
+test('a crash while sending leaves the message unknown; it is not resent until a person decides', () => fixture(async ({ owner, runtime, store, mailer }) => {
+  await owner.json('POST', '/api/pilot/settings', { minTier: 0, notifyCustomers: true });
+  const orgId = store.orgIds()[0];
+  const original = store.dispatch;
+  store.dispatch = (o, action, ...rest) => { if (action === 'recordMessage') { store.dispatch = original; throw new Error('process crashed'); } return original(o, action, ...rest); };
+  mailer.send = async () => { throw new Error('connection reset'); };
+  await owner.json('POST', '/api/jobs', { customer: 'Northwind Ltd', customerEmail: 'buyer@northwind.test', brief: { question: QUESTION, tier: 'brief' } });
+  await new Promise(r => setTimeout(r, 20)); await runtime.idle();
+  assert.equal(store.raw(orgId).outbox[0].status, 'sending', 'the crash left it mid-send');
+  assert.equal(runtime.recover(), 1);
+  const m = store.raw(orgId).outbox[0];
+  assert.equal(m.status, 'unknown');
+  assert.equal(await runtime.flushOutbox(orgId), 0, 'unknown messages are never resent automatically');
+  const sim = createSimMailer();
+  mailer.send = sim.send;
+  await owner.json('POST', `/api/messages/${m.id}/resolve`, { outcome: 'resend' });
+  await new Promise(r => setTimeout(r, 20)); await runtime.idle();
+  assert.equal(store.raw(orgId).outbox[0].status, 'sent');
+  assert.equal((await owner.post(`/api/messages/${m.id}/resolve`, { outcome: 'resend' })).status, 409);
 }));

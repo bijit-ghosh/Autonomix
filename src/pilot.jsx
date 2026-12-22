@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Circle, CircleAlert, Copy, Download, ExternalLink, FileSearch, Plus, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, CircleAlert, Copy, Download, ExternalLink, FileSearch, Mail, Plus, Repeat, ShieldCheck, XCircle } from 'lucide-react';
 import { api, can, usd, pct, time } from './api.js';
 import { Panel, Stat, Badge, Empty, FormModal } from './ui.jsx';
 
@@ -32,7 +32,7 @@ function JobDetail({ jobId, state, version }) {
     <div className="job-meta">
       <div><small className="muted">Question</small><p>{job.brief.question}</p></div>
       <div className="job-facts">
-        <span>{state.tiers[job.brief.tier].label} · {job.brief.minWords}–{job.brief.maxWords} words · ≥{job.brief.minSources} sources</span>
+        <span>{state.templates?.[job.brief.template || 'report']?.label} · {state.tiers[job.brief.tier].label} · {job.brief.minWords}–{job.brief.maxWords} words · ≥{job.brief.minSources} sources{job.retainer ? ` · retainer R${job.retainer.number}, issue ${job.retainer.issue} of ${job.retainer.of}` : ''}</span>
         <span>Price {usd(job.quote.price)} · worst case {usd(job.quote.maxCost)} · cost {usd(job.cost)}{job.reviewCost ? ` (incl. ${usd(job.reviewCost)} review)` : ''}</span>
         {job.customerEmail && <span>Customer email {job.customerEmail}</span>}
         <span>Payment: {job.payment?.status === 'held' ? `${job.payment.ref} — ${job.payment.source}` : job.paymentRef ? job.paymentRef : 'awaiting'}</span>
@@ -67,14 +67,61 @@ function Readiness({ readiness }) {
   </Panel>;
 }
 
+const RETAINER = { active: ['', 'Active'], paused: ['paused', 'Paused'], completed: ['approved', 'Completed'], cancelled: ['rejected', 'Cancelled'] };
+const MESSAGE = { pending: ['warn', 'Queued'], sending: ['warn', 'Sending'], sent: ['approved', 'Sent'], unknown: ['paused', 'Unknown'], failed: ['rejected', 'Failed'], blocked: ['rejected', 'Blocked'], dropped: ['', 'Dropped'] };
+const day = iso => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+function Retainers({ state, user, busy, act, setModal }) {
+  const op = can(user, 'operator');
+  const b = (label, onClick, kind = 'small ghost') => <button className={`btn ${kind}`} disabled={busy} onClick={onClick}>{label}</button>;
+  return <Panel title="Retainers" subtitle={`Recurring jobs for one customer · ${usd(state.pilot.monthlyRecurring)} a month from ${state.pilot.activeRetainers} active · each issue is quoted and paid on its own`} className="full-section"
+    action={op && <div className="button-row tight">{b('Issue due now', () => act('retainers/issue', {}, 'Due retainer jobs issued.'))}<button className="btn small primary" disabled={busy || !state.pilot.enabled} onClick={() => setModal({ kind: 'retainer-new' })}><Repeat size={12} />New retainer</button></div>}>
+    <div className="table-scroll"><table aria-label="Retainers"><thead><tr><th>#</th><th>CUSTOMER</th><th>TEMPLATE</th><th>CADENCE</th><th>PER ISSUE</th><th>A MONTH</th><th>ISSUED</th><th>NEXT</th><th>STATUS</th><th></th></tr></thead><tbody>
+      {state.retainers.map(r => { const [kind, label] = RETAINER[r.status] || ['', r.status]; return <tr key={r.id}>
+        <td>R{r.number}</td><td>{r.customer}</td><td>{state.templates[r.brief.template]?.label}</td><td>{state.cadences[r.cadence].label}{r.discount ? ` · −${r.discount}%` : ''}</td>
+        <td>{usd(r.pricePerIssue)}</td><td>{r.monthlyValue ? usd(r.monthlyValue) : '—'}</td><td>{r.issued} / {r.issues}</td>
+        <td className="wrap">{['active', 'paused'].includes(r.status) ? day(r.nextAt) : '—'}{r.lastError && <small className="negative-text block">{r.lastError}</small>}</td>
+        <td><Badge kind={kind}>{label}</Badge></td>
+        <td>{op && <div className="button-row tight">{r.status === 'active' && b('Pause', () => act(`retainers/${r.id}/pause`, {}, 'Retainer paused.'))}{r.status === 'paused' && b('Resume', () => act(`retainers/${r.id}/resume`, {}, 'Retainer resumed.'))}{['active', 'paused'].includes(r.status) && b('Cancel', () => act(`retainers/${r.id}/cancel`, {}, 'Retainer cancelled. Open jobs continue.'))}</div>}</td>
+      </tr>; })}
+    </tbody></table>{!state.retainers.length && <Empty>No retainers yet. A retainer issues the same kind of report weekly or monthly, for example a competitor watch.</Empty>}</div>
+  </Panel>;
+}
+
+function Messages({ state, user, busy, act, setModal, mail }) {
+  const p = state.pilot;
+  const live = mail?.live;
+  return <Panel title="Customer emails" subtitle={p.notifyCustomers ? `${live ? `Sent through ${mail.host}` : 'Simulated: recorded here, not sent'} · built only from job facts and checked before sending` : 'Off. The owner can turn them on in the pilot policy.'} className="full-section"
+    action={can(user, 'operator') && p.messages.pending > 0 && <button className="btn small" disabled={busy} onClick={() => act('messages/send', {}, 'Queued emails sent.')}><Mail size={12} />Send queued</button>}>
+    <div className="table-scroll"><table aria-label="Customer emails"><thead><tr><th>JOB</th><th>TO</th><th>MESSAGE</th><th>STATUS</th><th>WHEN</th><th></th></tr></thead><tbody>
+      {state.outbox.slice(0, 12).map(m => { const [kind, label] = MESSAGE[m.status] || ['', m.status]; return <tr key={m.id}>
+        <td>#{m.jobNumber}</td><td>{m.to}</td><td className="wrap clamp">{m.subject}{m.lastError && m.status !== 'sent' && <small className="muted block">{m.lastError}</small>}</td>
+        <td><Badge kind={kind}>{label}{m.status === 'sent' && m.simulated ? ' (simulated)' : ''}</Badge></td><td>{time(m.sentAt || m.updatedAt)}</td>
+        <td>{can(user, 'operator') && ['unknown', 'failed', 'blocked'].includes(m.status) && <button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'message-resolve', message: m })}>Resolve</button>}</td>
+      </tr>; })}
+    </tbody></table>{!state.outbox.length && <Empty>{p.notifyCustomers ? 'No emails yet. Quotes, deliveries, receipts and refunds are emailed to customers who gave an address.' : 'Customer emails are off.'}</Empty>}</div>
+  </Panel>;
+}
+
+function Economics({ state }) {
+  const e = state.pilot.economics;
+  const rows = [...e.byTemplate.map(r => ({ ...r, group: 'Template' })), ...e.byTier.map(r => ({ ...r, group: 'Tier' })), ...e.byChannel.map(r => ({ ...r, group: 'Channel' }))];
+  return <Panel title="Unit economics" subtitle="Closed jobs only, from booked revenue, metered cost and review time. Use it to set prices and pick what to sell." className="full-section">
+    <div className="table-scroll"><table aria-label="Unit economics"><thead><tr><th>BY</th><th>GROUP</th><th>CLOSED</th><th>ACCEPTED</th><th>REFUND RATE</th><th>REVENUE</th><th>COST</th><th>NET</th><th>MARGIN</th><th>TRIES / JOB</th><th>HOURS TO DELIVER</th></tr></thead><tbody>
+      {rows.map(r => <tr key={`${r.group}-${r.key}`}><td className="muted">{r.group}</td><td>{r.label}</td><td>{r.closed}</td><td>{r.completed}</td><td>{pct(r.refundRate)}</td><td>{usd(r.revenue)}</td><td>{usd(r.cost)}</td>
+        <td className={r.net < 0 ? 'negative-text' : 'positive-text'}>{usd(r.net)}</td><td>{pct(r.margin)}</td><td>{r.avgAttempts.toFixed(1)}</td><td>{r.avgHoursToDeliver === null ? '—' : r.avgHoursToDeliver.toFixed(1)}</td></tr>)}
+    </tbody></table>{!rows.length && <Empty>No closed jobs yet. Figures appear when jobs are accepted, refunded, failed or cancelled.</Empty>}</div>
+  </Panel>;
+}
+
 export function Pilot(ctx) {
   const { state, user, busy, act, setModal } = ctx;
   const p = state.pilot;
   const [picked, setSelected] = useState(null);
   const selected = picked && state.jobs.some(j => j.id === picked) ? picked : state.jobs[0]?.id || null;
   const selectedJob = state.jobs.find(j => j.id === selected);
-  const [provider, setProvider] = useState(null), [readiness, setReadiness] = useState(null), [payments, setPayments] = useState('simulated');
-  useEffect(() => { api('pilot').then(r => { setProvider(r.provider); setReadiness(r.readiness); setPayments(r.payments); }, () => {}); }, [p.liveProviderAllowed, p.ratesReviewedAt, p.completed, p.agentId, p.minTier]);
+  const [provider, setProvider] = useState(null), [readiness, setReadiness] = useState(null), [payments, setPayments] = useState('simulated'), [mail, setMail] = useState(null);
+  useEffect(() => { api('pilot').then(r => { setProvider(r.provider); setReadiness(r.readiness); setPayments(r.payments); setMail(r.mail); }, () => {}); }, [p.liveProviderAllowed, p.ratesReviewedAt, p.completed, p.agentId, p.minTier, p.notifyCustomers]);
   const agent = state.agents.find(a => a.id === p.agentId);
   const unknownFor = job => state.intents.find(i => i.kind === 'research' && i.jobId === job.id && i.status === 'unknown');
   const usedPct = p.totalBudget ? Math.min(100, p.committed / p.totalBudget * 100) : 0;
@@ -86,7 +133,7 @@ export function Pilot(ctx) {
       <Stat label="Pilot budget used" value={usd(p.committed)} caption={`of ${usd(p.totalBudget)} · ${usd(p.remaining)} left`} icon={ShieldCheck} />
       <Stat label="Open jobs" value={`${p.openJobs} / ${p.maxOpenJobs}`} caption={`${p.completed} completed · ${p.refunded} refunded · ${p.failed} failed`} icon={FileSearch} />
       <Stat label="Pilot net" value={usd(p.net)} caption={`${usd(p.netRevenue)} accepted revenue − ${usd(p.cost)} cost (incl. ${usd(p.reviewCost)} review time)`} icon={CheckCircle2} tone={p.net < 0 ? "warn" : ""} />
-      <Stat label="Customer funds held" value={usd(p.customerFundsHeld)} caption="Liability until accepted; not capital" icon={CircleAlert} />
+      <Stat label="Monthly recurring" value={usd(p.monthlyRecurring)} caption={`${p.activeRetainers} active retainer${p.activeRetainers === 1 ? '' : 's'} · ${usd(p.customerFundsHeld)} customer funds held`} icon={Repeat} />
     </section>
     <div className="charts-row">
       <Panel title="Pilot policy" subtitle="Owner-set. Agents cannot change it." action={can(user, 'owner') && <button className="btn small" onClick={() => setModal({ kind: 'pilot-policy' })}>Edit policy</button>}>
@@ -110,11 +157,14 @@ export function Pilot(ctx) {
     <Panel title="Research jobs" subtitle="Select a job to see checks, history and the report" className="full-section" action={can(user, 'operator') && <button className="btn small primary" disabled={!p.enabled} onClick={() => setModal({ kind: 'job-new' })}><Plus size={12} />New job</button>}>
       <div className="table-scroll"><table><thead><tr><th>#</th><th>CUSTOMER</th><th>QUESTION</th><th>TIER</th><th>STATUS</th><th>PRICE</th><th>COST</th><th>MARGIN</th><th>TRIES</th><th></th></tr></thead><tbody>
         {state.jobs.map(j => { const [kind, label] = STATUS[j.status] || ['', j.status]; return <tr key={j.id} className={`clickable ${selected === j.id ? 'selected' : ''}`} onClick={() => setSelected(j.id)}>
-          <td>{j.number}</td><td>{j.customer}</td><td className="wrap clamp">{j.brief.question}</td><td>{state.tiers[j.brief.tier].label}</td><td><Badge kind={kind}>{label}</Badge></td>
+          <td>{j.number}{j.retainer ? <small className="muted block">R{j.retainer.number}·{j.retainer.issue}</small> : null}</td><td>{j.customer}</td><td className="wrap clamp">{j.brief.question}</td><td>{state.tiers[j.brief.tier].label}</td><td><Badge kind={kind}>{label}</Badge></td>
           <td>{usd(j.quote.price)}</td><td>{usd(j.cost)}</td><td>{j.revenue ? pct((j.revenue - j.refund - j.cost) / j.revenue) : '—'}</td><td>{j.attempts}</td>
           <td><NextStep job={j} user={user} busy={busy} act={act} setModal={setModal} unknownIntent={unknownFor(j)} /></td></tr>; })}
       </tbody></table>{!state.jobs.length && <Empty>No jobs yet. Create one to quote a research report.</Empty>}</div>
     </Panel>
+    <Retainers {...ctx} />
+    <Messages {...ctx} mail={mail} />
+    <Economics state={state} />
     {can(user, 'operator') && <Readiness readiness={readiness} />}
     {selectedJob && <Panel title={`Job #${selectedJob.number}`} subtitle={selectedJob.customer} className="full-section"><JobDetail jobId={selectedJob.id} state={state} version={selectedJob.updatedAt} /></Panel>}
   </>;
@@ -125,12 +175,26 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
   switch (modal.kind) {
     case 'job-new': return <FormModal {...modalProps} title="New research job" description="Quotes a fixed price for the tier and checks the worst-case cost against the pilot cap. Nothing is charged until you record the customer's payment." submitLabel="Create quote" fields={[
       { name: 'customer', label: 'Customer', maxLength: 80, placeholder: 'e.g. Northwind Ltd' },
-      { name: 'customerEmail', label: 'Customer email', type: 'email', required: false, maxLength: 190, placeholder: 'For your records; the link is not emailed automatically' },
+      { name: 'customerEmail', label: 'Customer email', type: 'email', required: false, maxLength: 190, placeholder: state.pilot.notifyCustomers ? 'The quote and link are emailed here' : 'Customer emails are off; kept for your records' },
+      { name: 'template', label: 'Template', type: 'select', defaultValue: 'report', options: Object.entries(state.templates).map(([value, t]) => ({ value, label: `${t.label} — ${t.sections.filter(x => x !== 'Sources').join(', ')}` })) },
       { name: 'question', label: 'Research question', maxLength: 600, placeholder: 'e.g. How are mid-size firms budgeting for AI agent spend controls?' },
       { name: 'tier', label: 'Tier', type: 'select', defaultValue: 'standard', options: Object.entries(state.tiers).map(([value, t]) => ({ value, label: `${t.label} — ${usd(t.price)} · up to ${t.maxWords} words · ${t.minSources}+ sources · ${t.review.toLowerCase()}` })) },
       { name: 'audience', label: 'Audience', required: false, maxLength: 120, placeholder: 'Business decision makers' },
       { name: 'scope', label: 'Scope notes', required: false, maxLength: 600, placeholder: 'Regions, time frame, exclusions' },
     ]} onSubmit={({ customer, customerEmail, ...brief }) => submitModal('jobs', { customer, customerEmail, brief }, 'Job quoted. Copy the customer link to collect payment.')} />;
+    case 'retainer-new': return <FormModal {...modalProps} title="New retainer" description="Issues the same kind of report on a schedule. Each issue is a separate quote with its own customer link, payment and acceptance, and must still clear the margin floor. Missed periods are never issued in bulk." submitLabel="Create retainer" fields={[
+      { name: 'customer', label: 'Customer', maxLength: 80, placeholder: 'e.g. Northwind Ltd' },
+      { name: 'customerEmail', label: 'Customer email', type: 'email', required: false, maxLength: 190 },
+      { name: 'template', label: 'Template', type: 'select', defaultValue: 'competitor', options: Object.entries(state.templates).map(([value, t]) => ({ value, label: t.label })) },
+      { name: 'question', label: 'Standing question', maxLength: 600, placeholder: 'e.g. What did our three main competitors change this period?' },
+      { name: 'tier', label: 'Tier', type: 'select', defaultValue: 'brief', options: Object.entries(state.tiers).map(([value, t]) => ({ value, label: `${t.label} — ${usd(t.price)} list` })) },
+      { name: 'cadence', label: 'Cadence', type: 'select', defaultValue: 'monthly', options: Object.entries(state.cadences).map(([value, c]) => ({ value, label: c.label })) },
+      { name: 'issues', label: 'Number of issues', type: 'number', min: '1', max: '24', defaultValue: 6 },
+      { name: 'discount', label: 'Retainer discount (%)', type: 'number', min: '0', max: '20', defaultValue: 10 },
+    ]} onSubmit={({ customer, customerEmail, cadence, issues, discount, ...brief }) => submitModal('retainers', { customer, customerEmail, cadence, issues, discount, brief }, 'Retainer created; the first issue is quoted.')} />;
+    case 'message-resolve': { const m = modal.message; return <FormModal {...modalProps} title={`Email for job #${m.jobNumber}`} description={m.status === 'unknown' ? 'The mail provider did not confirm whether this email went out. Check the provider\'s log before deciding, so the customer is not emailed twice.' : `This email was ${m.status}: ${m.lastError || ''}`} submitLabel="Save" fields={[
+      { name: 'outcome', label: 'Decision', type: 'select', options: [...(m.status === 'unknown' ? [{ value: 'sent', label: 'The provider shows it was sent' }] : []), { value: 'resend', label: 'Send it again' }, { value: 'drop', label: 'Do not send' }] },
+    ]} onSubmit={b => submitModal(`messages/${m.id}/resolve`, b, 'Email decision saved.')} />; }
     case 'job-fund': return <FormModal {...modalProps} title={`Record payment for job #${j.number}`} description={`Records the customer's prepayment of ${usd(j.quote.price)}. It is held as a liability and only becomes revenue when the customer accepts the report. In sandbox mode this is a simulated payment.`} submitLabel="Record payment" fields={[{ name: 'paymentRef', label: 'Payment reference', maxLength: 80, defaultValue: `SIM-${String(j.number).padStart(4, '0')}` }]} onSubmit={b => submitModal(`jobs/${j.id}/fund`, b, 'Payment recorded and held.')} />;
     case 'job-revise': return <FormModal {...modalProps} title={`Return job #${j.number} for revision`} description="Your note goes to the writer with the next attempt. If no attempts are left, the job fails and the customer is refunded." submitLabel="Return for revision" fields={[{ name: 'note', label: 'What needs to change', maxLength: 300 }]} onSubmit={b => submitModal(`jobs/${j.id}/revise`, b, 'Returned for revision.')} />;
     case 'job-dispute': return <FormModal {...modalProps} title={`Customer dispute on job #${j.number}`} description="Books the revenue and a full refund, so the agent's refund rate reflects it. The research cost stays with the agent." submitLabel="Refund customer" fields={[{ name: 'reason', label: 'Dispute reason', maxLength: 300 }]} onSubmit={b => submitModal(`jobs/${j.id}/dispute`, b, 'Customer refunded.')} />;
@@ -152,6 +216,7 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
       ...Object.entries(state.tiers).map(([k, t]) => ({ name: `review_${k}`, label: `${t.label}: reviewer time per decision (USD)`, type: 'number', money: true, min: '0', step: '0.01', defaultValue: (p.reviewCosts?.[k] ?? t.reviewCost) / 100 })),
       { name: 'minMargin', label: 'Minimum worst-case margin (%)', type: 'number', min: '0', max: '90', defaultValue: p.minMargin },
       { name: 'liveProviderAllowed', label: 'Permit the live provider (real API spend)', type: 'checkbox', defaultValue: p.liveProviderAllowed },
+      { name: 'notifyCustomers', label: 'Email customers automatically (quote, delivery, receipt, refund)', type: 'checkbox', defaultValue: p.notifyCustomers },
     ]} onSubmit={b => { const reviewCosts = {}; for (const k of Object.keys(state.tiers)) { reviewCosts[k] = b[`review_${k}`]; delete b[`review_${k}`]; } submitModal('pilot/settings', { ...b, reviewCosts }, 'Pilot policy updated.'); }} />; }
     default: return null;
   }

@@ -239,6 +239,35 @@ test('customer link: the customer pays, reads the reviewed report and accepts it
   await customer.close();
 });
 
+test('retainer: a monthly competitor watch issues a quoted job and emails the customer (simulated)', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await signIn(page);
+  expect((await api(page, 'pilot/settings', 'POST', { minTier: 0, maxOpenJobs: 20, enabled: true, notifyCustomers: true })).status).toBe(200);
+  await page.getByRole('button', { name: 'Research pilot' }).click();
+  await page.getByRole('button', { name: 'New retainer' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New retainer' });
+  await dialog.getByLabel('Customer', { exact: true }).fill('Northwind Traders');
+  await dialog.getByLabel('Customer email').fill('cmo@northwind.test');
+  await dialog.getByLabel('Standing question').fill('What did our three main competitors change in pricing and packaging?');
+  await dialog.getByLabel('Number of issues').fill('3');
+  await dialog.getByRole('button', { name: 'Create retainer' }).click();
+  await expect(dialog).toBeHidden();
+  const retainers = page.getByRole('table', { name: 'Retainers' });
+  await expect(retainers.getByRole('row', { name: /Northwind Traders.*Competitor watch.*Monthly · −10%.*\$44\.10.*1 \/ 3/ })).toBeVisible();
+  const job = (await api(page, 'jobs')).body.find(j => j.customer === 'Northwind Traders');
+  expect(job.retainer).toMatchObject({ number: expect.any(Number), issue: 1, of: 3 });
+  expect(job.brief.template).toBe('competitor');
+  await expect.poll(async () => (await api(page, 'state')).body.outbox.find(m => m.jobId === job.id)?.status).toBe('sent');
+  await page.reload();
+  await page.getByRole('button', { name: 'Research pilot' }).click();
+  await expect(page.getByRole('table', { name: 'Customer emails' }).getByRole('row', { name: /cmo@northwind\.test.*Quote for your research: 44\.10 USD.*Sent \(simulated\)/ })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Unit economics' })).toBeVisible();
+  await page.getByRole('table', { name: 'Retainers' }).getByRole('row', { name: /Northwind Traders/ }).getByRole('button', { name: 'Pause' }).click();
+  await expect(retainers.getByRole('row', { name: /Northwind Traders.*Paused/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('owner invites a viewer who can read but not operate', async ({ page, browser }) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Settings' }).click();

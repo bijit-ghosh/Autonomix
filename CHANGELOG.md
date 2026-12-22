@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.0 — 2026-12-22
+
+Adds the features most likely to grow revenue from the research pilot: repeatable products, recurring revenue, automatic customer communication and the numbers to price by. Everything stays simulated by default; real email needs server settings plus an owner's opt-in.
+
+### Products and recurring revenue
+- **Job templates:** research report, competitor watch, market scan and vendor comparison. A template sets the section outline; the tier still sets price, length, sources and checks.
+- **Retainers:** a weekly or monthly series of jobs for one customer (1–24 issues, optional discount up to 20%). Each issue is its own quote, customer link, payment and acceptance, and must clear the margin floor. The scheduler issues due jobs; missed periods are never issued in bulk; a refused issue (for example the open-job limit) waits and is logged once. Pause, resume and cancel.
+- Monthly recurring value on the pilot page.
+
+### Customer emails
+- Quote, delivery, receipt, refund, failure and cancellation emails to customers who gave an address, once the owner turns them on (off by default).
+- Messages are built only from the job's own figures and pass a truthfulness check (amounts must match the job, no guarantees, no secrets) before they are queued. The customer-link secret is filled in only at send time and never stored in a message.
+- Send protocol like other external effects: authorise and mark sending, call the mailer, save the result, record it. A crash mid-send or an unanswered request leaves the message *unknown* and it is never resent automatically; a person confirms, resends or drops it. Refusals retry up to three times. At most eight messages per job.
+- Simulated mailer by default; an HTTP mailer (JSON `{from, to, subject, text}`, bearer key, idempotency key) is built only when `AUTONOMIX_EMAIL_API_URL`, `AUTONOMIX_EMAIL_API_KEY`, `AUTONOMIX_EMAIL_FROM` and `AUTONOMIX_PUBLIC_URL` are all set.
+
+### Analytics
+- Unit economics of closed jobs by template, tier and channel (one-off or retainer): revenue, cost, net, margin, refund rate, attempts per job and hours to deliver.
+
+### Product
+- Go-live checklist gains "customer emails sent through a real email service" (8 items).
+- 16 new unit/API tests (100 in all) and a browser test for retainers and emails (14 in all).
+
 ## 1.2.0 — 2026-12-21
 
 Turns the research pilot from an operator console into a customer-facing workflow, and closes the gaps found in the v1.1 review. Payments stay simulated until a provider is connected; no live funds.

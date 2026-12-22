@@ -9,6 +9,15 @@ async function liveWriterFromEnv() {
   return createClaudeWriterAdapter({ model: process.env.AUTONOMIX_RESEARCH_MODEL || undefined });
 }
 
+// The live mailer is built only when every email setting is present; owners must still turn customer emails on.
+async function mailerFromEnv() {
+  const { AUTONOMIX_EMAIL_API_URL: url, AUTONOMIX_EMAIL_API_KEY: apiKey, AUTONOMIX_EMAIL_FROM: from, AUTONOMIX_PUBLIC_URL: publicUrl } = process.env;
+  if (!url && !apiKey && !from) return undefined;
+  if (!url || !apiKey || !from || !publicUrl) throw new Error('Customer email needs AUTONOMIX_EMAIL_API_URL, AUTONOMIX_EMAIL_API_KEY, AUTONOMIX_EMAIL_FROM and AUTONOMIX_PUBLIC_URL together.');
+  const { createHttpMailer } = await import('../adapters/notify/http-mailer.js');
+  return createHttpMailer({ url, apiKey, from });
+}
+
 const production = process.env.NODE_ENV === 'production';
 const level = process.env.LOG_LEVEL || 'info';
 const levels = { debug: 0, info: 1, warn: 2, error: 3, silent: 9 };
@@ -16,7 +25,9 @@ const log = (lvl, msg, data = {}) => { if (levels[lvl] >= (levels[level] ?? 1)) 
 
 const store = createStore(process.env.AUTONOMIX_DB_PATH || 'data/autonomix.sqlite');
 const liveWriter = await liveWriterFromEnv();
-const runtime = createRuntime({ store, log, liveWriter });
+const mailer = await mailerFromEnv();
+const runtime = createRuntime({ store, log, liveWriter, mailer, publicUrl: process.env.AUTONOMIX_PUBLIC_URL || '' });
+if (mailer) log('warn', 'live_mailer_configured', { host: mailer.host, note: 'Real customer emails once an owner turns them on in the pilot policy.' });
 if (liveWriter) log('warn', 'live_research_provider_configured', { model: liveWriter.model, note: 'Real API spend once an owner permits it in the workspace.' });
 runtime.recover();
 if (process.env.AUTONOMIX_AUTOPILOT !== 'off') runtime.start();

@@ -1,4 +1,4 @@
-# Research-report pilot (v1.2)
+# Research-report pilot (v1.3)
 
 The first paid workflow from the [objective](OBJECTIVE.md)'s "initial product wedge": accept a scoped research job, quote it, reserve its cost, produce a report, check it, have a person review it, collect payment on acceptance and reconcile the cost. It exists so that one narrow loop can be measured honestly before anything broader.
 
@@ -46,16 +46,33 @@ Until both are set, jobs run on the simulated writer, and the page says which wr
 
 ## Customer link
 
-Each job gets a link (`/portal/<organization>.<token>`, a 192-bit random token) that the operator copies from the job and sends to the customer. It shows progress, takes the (sandbox) payment, shows the report after human review, and lets the customer accept it or dispute it for a full refund. The link authorises those actions on that one job only; viewers and auditors in the console never see it. Emailing the link is not automated.
+Each job gets a link (`/portal/<organization>.<token>`, a 192-bit random token) that the operator copies from the job and sends to the customer. It shows progress, takes the (sandbox) payment, shows the report after human review, and lets the customer accept it or dispute it for a full refund. The link authorises those actions on that one job only; viewers and auditors in the console never see it. With customer emails turned on, the link is emailed with the quote.
+
+## Templates (v1.3)
+
+A template fixes the section outline of a repeatable deliverable: **research report** (Summary, Findings, Risks and limitations), **competitor watch** (Competitor moves, What it means for you, Watch list), **market scan** (Market size and growth, Key players, Trends, Risks and limitations) and **vendor comparison** (Options compared, Recommendation, Risks and limitations). Every template ends with Sources. Price, length, source minimums and all checks still come from the tier.
+
+## Retainers (v1.3)
+
+A retainer sells the same report weekly or monthly to one customer: 1–24 issues, with an optional discount of up to 20%. Every issue is an ordinary job (its own quote, customer link, payment, review and acceptance), so no money is taken in advance and each issue must still clear the margin floor and the per-job cap. The scheduler issues due jobs; if the server was down, it issues one job and moves to the next future date rather than issuing the missed periods in bulk. If an issue is refused (pilot paused, open-job limit), the retainer keeps its date, shows the reason once and tries again. Monthly retainers keep their day of the month where the month has it (31 January → 28 February).
+
+## Customer emails (v1.3)
+
+Off by default; an owner turns them on in the pilot policy. Customers who gave an address get an email when their job is quoted, delivered, accepted (receipt), refunded, failed or cancelled. See [CUSTOMER_EMAIL.md](CUSTOMER_EMAIL.md) for the protocol and the settings for a real email service.
+
+## Unit economics (v1.3)
+
+The pilot page shows closed jobs grouped by template, tier and channel (one-off or retainer): revenue after refunds, full cost (writing and review), net, margin, refund rate, attempts per job and hours to deliver. Figures come from the booked job amounts, so they agree with the journal.
 
 ## Go-live checklist
 
-The pilot page shows a checklist computed from the workspace, not ticked by hand: live writer configured, live writer permitted, rate sheet reviewed, payment provider connected, every owner on two-factor sign-in, assigned agent at the pilot tier, and a first live job accepted by a customer.
+The pilot page shows a checklist computed from the workspace, not ticked by hand: live writer configured, live writer permitted, rate sheet reviewed, payment provider connected, every owner on two-factor sign-in, assigned agent at the pilot tier, real customer emails, and a first live job accepted by a customer.
 
 ## What is not done (proposed)
 
 - **A specific payment provider.** The signed webhook contract is implemented and tested; translating one provider's events (for example a card processor's checkout completion) into it, and issuing that provider's payment links, is deployment work. Connecting real funds also needs the custody and legal decisions in [launch readiness](LAUNCH_READINESS.md).
-- **Emailing customers.** The customer link is the delivery channel; sending it is still done by a person.
+- **A tested real email service.** The HTTP mailer follows a common transactional-email request shape and is tested against a fake server only; check it against your provider before relying on it.
+- **Collecting retainer payments in advance.** Each issue is paid on its own link; subscriptions with stored cards need a payment provider.
 - **Fact checking.** Automatic checks prove structure, provenance and that quoted passages exist, not that the findings are true. Human review stays required for live jobs.
 - **In-flight live calls at a crash.** A call that was still running when the process stopped needs manual resolution.
 - **Seeded agents are T0.** The pilot defaults to T1, which simulated evidence can reach. Owners can lower the minimum for sandbox trials; live operation should keep T1 or higher.
