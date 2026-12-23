@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, ArrowUpRight, Bot, CircleDollarSign, Download, FlaskConical, Gauge, Pause, Play, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
+import { Activity, ArrowUpRight, Bell, Bot, CircleDollarSign, Download, FileSignature, FlaskConical, Gauge, Pause, Play, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
 import { api, can, pct, time, usd } from './api.js';
 import { Badge, Empty, FormModal, Panel, Stat } from './ui.jsx';
 
@@ -75,10 +75,26 @@ function Events({ state, setView, limit }) {
 }
 
 // ---------------------------------------------------------------- pages
+const ALERT_VIEW = { ledger: 'Treasury', workspace: 'Operations', reconciliation: 'Operations', agents: 'Agents', pilot: 'Research pilot', email: 'Research pilot', sales: 'Research pilot' };
+const ALERT_KIND = { critical: 'rejected', warning: 'warn', info: '' };
+function Alerts({ state, setView }) {
+  const [delivery, setDelivery] = useState(null);
+  useEffect(() => { api('alerts').then(r => setDelivery(r.delivery), () => {}); }, []);
+  if (!state.alerts.length) return null;
+  return <Panel title={`Needs attention (${state.alerts.length})`} subtitle={delivery ? (delivery.configured ? `Also sent to ${delivery.host} when they open and clear` : 'Shown here only. Set AUTONOMIX_ALERT_WEBHOOK_URL to send them to your incident channel.') : 'Computed from the workspace'} className="full-section alerts-panel" action={<Bell size={16} color="#d3b383" />}>
+    <div className="alert-list" role="list">{state.alerts.slice(0, 8).map(a => <div key={a.key} className={`alert-row ${a.severity}`} role="listitem">
+      <Badge kind={ALERT_KIND[a.severity]}>{a.severity}</Badge>
+      <div className="alert-text"><strong>{a.title}</strong><small>{a.detail}</small></div>
+      {ALERT_VIEW[a.area] && <button className="text-btn" onClick={() => setView(ALERT_VIEW[a.area])}>Open <ArrowUpRight size={12} /></button>}
+    </div>)}</div>
+  </Panel>;
+}
+
 export function Overview(ctx) {
   const { state } = ctx; const { summary, agents } = state;
   const max = Math.max(1, ...agents.map(x => Math.max(x.revenue, x.costs)));
   return <>
+    <Alerts {...ctx} />
     <div className="stats">
       <Stat label="Total capital" value={usd(summary.totalBalance)} caption="Treasury + agents + reserved + escrow" icon={Wallet} />
       <Stat label="Net profit" value={usd(summary.netProfit)} caption="Revenue − refunds − costs (simulated)" icon={CircleDollarSign} />
@@ -289,12 +305,28 @@ export function Audit(ctx) {
         </div></div>
       </Panel>
     </div>
+    <Checkpoints {...ctx} />
     <Panel title="Audit log" subtitle="Hash-chained, append-only control-plane record">
       <div className="table-scroll"><table><thead><tr><th>#</th><th>TYPE</th><th>ACTOR</th><th>MESSAGE</th><th>AT</th><th>HASH</th></tr></thead><tbody>
         {(records || []).map(r => <tr key={r.id}><td>{r.seq}</td><td>{r.type}</td><td>{r.actor}</td><td className="wrap">{r.message}</td><td>{time(r.createdAt)}</td><td><code>{r.hash.slice(0, 10)}</code></td></tr>)}
       </tbody></table></div>
     </Panel>
   </>;
+}
+
+function Checkpoints({ user, setError, state }) {
+  const [data, setData] = useState(null), [busy, setBusy] = useState(false);
+  useEffect(() => { api('checkpoints').then(setData).catch(e => setError(e.message)); }, [setError, state.chain.audit]);
+  async function create() { setBusy(true); try { setData(await api('checkpoints', { method: 'POST', body: {} })); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  const signing = data?.signing, publishing = data?.publishing;
+  return <Panel title="Signed checkpoints" subtitle={!data ? 'Loading…' : `${signing ? `Signed with Ed25519 key ${signing.keyId}, held outside the database` : 'Unsigned: set AUTONOMIX_CHECKPOINT_KEY to sign them'} · ${publishing?.configured ? `published to ${publishing.host}` : 'kept here only; set AUTONOMIX_ALERT_WEBHOOK_URL to publish them'} · written daily`} className="full-section"
+    action={can(user, 'owner') && <button className="btn small" disabled={busy} onClick={create}><FileSignature size={12} />{busy ? 'Writing…' : 'Write checkpoint now'}</button>}>
+    <p className="section-intro">A checkpoint records the heads of both hash chains and a hash of every balance, linked to the previous checkpoint and signed. Anyone with the public key can check an evidence export against it with <code>npm run evidence:verify</code>: a rewritten history no longer matches the signed heads.</p>
+    <div className="table-scroll"><table aria-label="Signed checkpoints"><thead><tr><th>#</th><th>AT</th><th>JOURNAL</th><th>AUDIT</th><th>SIGNATURE</th><th>PUBLISHED</th></tr></thead><tbody>
+      {(data?.checkpoints || []).slice(0, 10).map(c => <tr key={c.seq}><td>{c.seq}</td><td>{time(c.at)}</td><td>{c.journal.count} · <code>{c.journal.head.slice(0, 10)}</code></td><td>{c.audit.count} · <code>{c.audit.head.slice(0, 10)}</code></td>
+        <td>{c.signature ? <Badge kind="approved">key {c.keyId}</Badge> : <Badge kind="warn">unsigned</Badge>}</td><td>{c.publishedAt ? time(c.publishedAt) : '—'}</td></tr>)}
+    </tbody></table>{data && !data.checkpoints.length && <Empty>No checkpoints yet. The server writes one a day once there is activity.</Empty>}</div>
+  </Panel>;
 }
 
 export function Settings(ctx) {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Circle, CircleAlert, Copy, Download, ExternalLink, FileSearch, Mail, Plus, Repeat, ShieldCheck, XCircle } from 'lucide-react';
+import { BadgeCheck, CheckCircle2, Circle, CircleAlert, Copy, Download, ExternalLink, FileSearch, Inbox, Link2, Mail, Plus, Repeat, ShieldCheck, XCircle } from 'lucide-react';
 import { api, can, usd, pct, time } from './api.js';
 import { Panel, Stat, Badge, Empty, FormModal } from './ui.jsx';
 
@@ -33,6 +33,8 @@ function JobDetail({ jobId, state, version }) {
       <div><small className="muted">Question</small><p>{job.brief.question}</p></div>
       <div className="job-facts">
         <span>{state.templates?.[job.brief.template || 'report']?.label} · {state.tiers[job.brief.tier].label} · {job.brief.minWords}–{job.brief.maxWords} words · ≥{job.brief.minSources} sources{job.retainer ? ` · retainer R${job.retainer.number}, issue ${job.retainer.issue} of ${job.retainer.of}` : ''}</span>
+        {job.brief.factCheck && <span><BadgeCheck size={12} /> Verified: every cited claim is fact-checked against its quoted sources{job.inquiry ? ` · from order request Q${job.inquiry}` : ''}</span>}
+        {!job.brief.factCheck && job.inquiry && <span>From order request Q{job.inquiry}</span>}
         <span>Price {usd(job.quote.price)} · worst case {usd(job.quote.maxCost)} · cost {usd(job.cost)}{job.reviewCost ? ` (incl. ${usd(job.reviewCost)} review)` : ''}</span>
         {job.customerEmail && <span>Customer email {job.customerEmail}</span>}
         <span>Payment: {job.payment?.status === 'held' ? `${job.payment.ref} — ${job.payment.source}` : job.paymentRef ? job.paymentRef : 'awaiting'}</span>
@@ -42,11 +44,20 @@ function JobDetail({ jobId, state, version }) {
     {job.portal?.link && <CustomerLink link={job.portal.link} status={job.status} />}
     {v && <div className="checks" aria-label="Automatic checks">
       {v.checks.map(c => <div key={c.id} className={`check ${c.passed ? 'ok' : 'bad'}`}>{c.passed ? <CheckCircle2 size={14} /> : <XCircle size={14} />}<span><strong>{c.label}</strong><small>{c.detail}</small></span></div>)}
-      <p className="policy-copy">Checks prove structure and provenance: sections, length, citations, that every source was actually retrieved and backs a statement with a quoted passage, cited figures and no guarantees. They do not prove the findings are true; that is what human review is for.</p>
+      {v.factCheck && <FactCheck fc={v.factCheck} />}
+      <p className="policy-copy">{v.factCheck ? 'The fact check shows each cited claim is backed by what its sources say, as quoted; it does not prove the sources are right. ' : ''}Checks prove structure and provenance: sections, length, citations, that every source was actually retrieved and backs a statement with a quoted passage, cited figures and no guarantees. They do not prove the findings are true; that is what human review is for.</p>
     </div>}
     {job.report?.markdown && <div className="report-preview"><div className="report-head"><strong>Report</strong><a className="btn small ghost" href={`/api/jobs/${job.id}/report.md`}><Download size={11} />Download .md</a></div><pre>{job.report.markdown}</pre></div>}
     {job.report?.archived && <Empty>Report text archived; fingerprint retained.</Empty>}
     <div className="job-history"><strong>History</strong>{job.history.slice().reverse().map((h, i) => <div key={i} className="history-row"><Badge kind={(STATUS[h.status] || [])[0]}>{(STATUS[h.status] || ['', h.status])[1]}</Badge><span>{h.note}</span><small className="muted">{h.by} · {time(h.at)}</small></div>)}</div>
+  </div>;
+}
+
+function FactCheck({ fc }) {
+  return <div className="fact-check" aria-label="Fact check">
+    <strong>Fact check{fc.checker ? ` · ${fc.checker}` : ''}</strong>
+    <span>{fc.claims} cited claims · {fc.supported} supported · {fc.unclear} unclear · {fc.unsupported.length} unsupported{fc.missing ? ` · ${fc.missing} not checked` : ''}</span>
+    {fc.unsupported.map(c => <small key={c.id} className="negative-text block">{c.id}: “{c.text}”{c.note ? ` — ${c.note}` : ''}</small>)}
   </div>;
 }
 
@@ -88,6 +99,31 @@ function Retainers({ state, user, busy, act, setModal }) {
   </Panel>;
 }
 
+const INQUIRY = { new: ['warn', 'New'], quoted: ['approved', 'Quoted'], declined: ['rejected', 'Declined'] };
+function OrderRequests({ state, user, busy, act, setModal }) {
+  const link = state.orderLink?.link, url = link ? `${window.location.origin}/order/${link}` : '';
+  const [copied, setCopied] = useState(false);
+  const open = state.pilot.publicOrders && state.pilot.enabled;
+  const owner = can(user, 'owner'), op = can(user, 'operator');
+  return <Panel title="Order requests" subtitle={!link ? 'No public order page yet. The owner can create one: prospects pick a template and tier and ask for a quote.' : open ? 'Your public order page is taking requests. Each request waits here until you quote or decline it; nothing is charged or emailed before you quote.' : 'Your order page exists but is not taking requests. Turn on "Public order page" in the pilot policy.'} className="full-section"
+    action={op && <div className="button-row tight">
+      {link && <><button className="btn small" onClick={() => navigator.clipboard?.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}><Copy size={11} />{copied ? 'Copied' : 'Copy order link'}</button><a className="btn small ghost" href={url} target="_blank" rel="noopener noreferrer"><ExternalLink size={11} />Open</a></>}
+      {owner && <button className="btn small ghost" disabled={busy} onClick={() => act('pilot/order-link', {}, link ? 'New order link created; the old one no longer works.' : 'Order link created.')}><Link2 size={11} />{link ? 'New link' : 'Create order link'}</button>}
+      {owner && link && <button className="btn small ghost" disabled={busy} onClick={() => act('pilot/order-link', { remove: true }, 'Order link removed.')}>Remove</button>}
+    </div>}>
+    <div className="table-scroll"><table aria-label="Order requests"><thead><tr><th>#</th><th>FROM</th><th>REQUEST</th><th>QUESTION</th><th>STATUS</th><th>RECEIVED</th><th></th></tr></thead><tbody>
+      {state.inquiries.slice(0, 15).map(q => { const [kind, label] = INQUIRY[q.status] || ['', q.status]; const job = q.jobId && state.jobs.find(j => j.id === q.jobId); return <tr key={q.id}>
+        <td>Q{q.number}</td><td>{q.customer}<small className="muted block">{q.email}</small></td>
+        <td>{state.templates[q.brief.template]?.label} · {state.tiers[q.brief.tier].label}{q.brief.factCheck ? ' · Verified' : ''}</td>
+        <td className="wrap clamp">{q.brief.question}</td>
+        <td><Badge kind={kind}>{label}</Badge>{job ? <small className="muted block">job #{job.number}</small> : q.declineReason ? <small className="muted block">{q.declineReason}</small> : null}</td>
+        <td>{time(q.createdAt)}</td>
+        <td>{op && q.status === 'new' && <div className="button-row tight"><button className="btn small primary" disabled={busy || !state.pilot.enabled} onClick={() => act(`inquiries/${q.id}/quote`, {}, `Quoted Q${q.number}. ${state.pilot.notifyCustomers ? 'The quote and payment link are emailed to the customer.' : 'Copy the customer link from the job to send it.'}`)}>Quote</button><button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'inquiry-decline', inquiry: q })}>Decline</button></div>}</td>
+      </tr>; })}
+    </tbody></table>{!state.inquiries.length && <Empty>No order requests yet.</Empty>}</div>
+  </Panel>;
+}
+
 function Messages({ state, user, busy, act, setModal, mail }) {
   const p = state.pilot;
   const live = mail?.live;
@@ -121,7 +157,7 @@ export function Pilot(ctx) {
   const selected = picked && state.jobs.some(j => j.id === picked) ? picked : state.jobs[0]?.id || null;
   const selectedJob = state.jobs.find(j => j.id === selected);
   const [provider, setProvider] = useState(null), [readiness, setReadiness] = useState(null), [payments, setPayments] = useState('simulated'), [mail, setMail] = useState(null);
-  useEffect(() => { api('pilot').then(r => { setProvider(r.provider); setReadiness(r.readiness); setPayments(r.payments); setMail(r.mail); }, () => {}); }, [p.liveProviderAllowed, p.ratesReviewedAt, p.completed, p.agentId, p.minTier, p.notifyCustomers]);
+  useEffect(() => { api('pilot').then(r => { setProvider(r.provider); setReadiness(r.readiness); setPayments(r.payments); setMail(r.mail); }, () => {}); }, [p.liveProviderAllowed, p.ratesReviewedAt, p.completed, p.agentId, p.minTier, p.notifyCustomers, p.publicOrders]);
   const agent = state.agents.find(a => a.id === p.agentId);
   const unknownFor = job => state.intents.find(i => i.kind === 'research' && i.jobId === job.id && i.status === 'unknown');
   const usedPct = p.totalBudget ? Math.min(100, p.committed / p.totalBudget * 100) : 0;
@@ -149,7 +185,7 @@ export function Pilot(ctx) {
           <li><strong>Quote</strong> — fixed price by tier; worst-case cost and review time must leave the minimum margin.</li>
           <li><strong>Payment</strong> — the customer pays through their link (or a provider confirms it); held as a liability, not revenue.</li>
           <li><strong>Produce</strong> — worst case reserved, then the writer runs; metered cost settles.</li>
-          <li><strong>Check & review</strong> — automatic checks, then a person approves.</li>
+          <li><strong>Check & review</strong> — automatic checks (and, for verified jobs, a claim-by-claim fact check), then a person approves.</li>
           <li><strong>Accept or dispute</strong> — the customer decides on their link: revenue recognised, or refunded in full.</li>
         </ol>
       </Panel>
@@ -157,11 +193,12 @@ export function Pilot(ctx) {
     <Panel title="Research jobs" subtitle="Select a job to see checks, history and the report" className="full-section" action={can(user, 'operator') && <button className="btn small primary" disabled={!p.enabled} onClick={() => setModal({ kind: 'job-new' })}><Plus size={12} />New job</button>}>
       <div className="table-scroll"><table><thead><tr><th>#</th><th>CUSTOMER</th><th>QUESTION</th><th>TIER</th><th>STATUS</th><th>PRICE</th><th>COST</th><th>MARGIN</th><th>TRIES</th><th></th></tr></thead><tbody>
         {state.jobs.map(j => { const [kind, label] = STATUS[j.status] || ['', j.status]; return <tr key={j.id} className={`clickable ${selected === j.id ? 'selected' : ''}`} onClick={() => setSelected(j.id)}>
-          <td>{j.number}{j.retainer ? <small className="muted block">R{j.retainer.number}·{j.retainer.issue}</small> : null}</td><td>{j.customer}</td><td className="wrap clamp">{j.brief.question}</td><td>{state.tiers[j.brief.tier].label}</td><td><Badge kind={kind}>{label}</Badge></td>
+          <td>{j.number}{j.retainer ? <small className="muted block">R{j.retainer.number}·{j.retainer.issue}</small> : null}</td><td>{j.customer}</td><td className="wrap clamp">{j.brief.question}</td><td>{state.tiers[j.brief.tier].label}{j.brief.factCheck ? <small className="muted block">Verified</small> : null}</td><td><Badge kind={kind}>{label}</Badge></td>
           <td>{usd(j.quote.price)}</td><td>{usd(j.cost)}</td><td>{j.revenue ? pct((j.revenue - j.refund - j.cost) / j.revenue) : '—'}</td><td>{j.attempts}</td>
           <td><NextStep job={j} user={user} busy={busy} act={act} setModal={setModal} unknownIntent={unknownFor(j)} /></td></tr>; })}
       </tbody></table>{!state.jobs.length && <Empty>No jobs yet. Create one to quote a research report.</Empty>}</div>
     </Panel>
+    <OrderRequests {...ctx} />
     <Retainers {...ctx} />
     <Messages {...ctx} mail={mail} />
     <Economics state={state} />
@@ -179,6 +216,7 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
       { name: 'template', label: 'Template', type: 'select', defaultValue: 'report', options: Object.entries(state.templates).map(([value, t]) => ({ value, label: `${t.label} — ${t.sections.filter(x => x !== 'Sources').join(', ')}` })) },
       { name: 'question', label: 'Research question', maxLength: 600, placeholder: 'e.g. How are mid-size firms budgeting for AI agent spend controls?' },
       { name: 'tier', label: 'Tier', type: 'select', defaultValue: 'standard', options: Object.entries(state.tiers).map(([value, t]) => ({ value, label: `${t.label} — ${usd(t.price)} · up to ${t.maxWords} words · ${t.minSources}+ sources · ${t.review.toLowerCase()}` })) },
+      { name: 'factCheck', label: `Verified: fact-check every cited claim (+${Object.entries(state.tiers).map(([k, t]) => `${usd(state.factCheck.surcharge[k])} ${t.label}`).join(' / ')})`, type: 'checkbox', defaultValue: false },
       { name: 'audience', label: 'Audience', required: false, maxLength: 120, placeholder: 'Business decision makers' },
       { name: 'scope', label: 'Scope notes', required: false, maxLength: 600, placeholder: 'Regions, time frame, exclusions' },
     ]} onSubmit={({ customer, customerEmail, ...brief }) => submitModal('jobs', { customer, customerEmail, brief }, 'Job quoted. Copy the customer link to collect payment.')} />;
@@ -188,6 +226,7 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
       { name: 'template', label: 'Template', type: 'select', defaultValue: 'competitor', options: Object.entries(state.templates).map(([value, t]) => ({ value, label: t.label })) },
       { name: 'question', label: 'Standing question', maxLength: 600, placeholder: 'e.g. What did our three main competitors change this period?' },
       { name: 'tier', label: 'Tier', type: 'select', defaultValue: 'brief', options: Object.entries(state.tiers).map(([value, t]) => ({ value, label: `${t.label} — ${usd(t.price)} list` })) },
+      { name: 'factCheck', label: 'Verified: fact-check every cited claim (adds the verified surcharge to each issue)', type: 'checkbox', defaultValue: false },
       { name: 'cadence', label: 'Cadence', type: 'select', defaultValue: 'monthly', options: Object.entries(state.cadences).map(([value, c]) => ({ value, label: c.label })) },
       { name: 'issues', label: 'Number of issues', type: 'number', min: '1', max: '24', defaultValue: 6 },
       { name: 'discount', label: 'Retainer discount (%)', type: 'number', min: '0', max: '20', defaultValue: 10 },
@@ -195,6 +234,7 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
     case 'message-resolve': { const m = modal.message; return <FormModal {...modalProps} title={`Email for job #${m.jobNumber}`} description={m.status === 'unknown' ? 'The mail provider did not confirm whether this email went out. Check the provider\'s log before deciding, so the customer is not emailed twice.' : `This email was ${m.status}: ${m.lastError || ''}`} submitLabel="Save" fields={[
       { name: 'outcome', label: 'Decision', type: 'select', options: [...(m.status === 'unknown' ? [{ value: 'sent', label: 'The provider shows it was sent' }] : []), { value: 'resend', label: 'Send it again' }, { value: 'drop', label: 'Do not send' }] },
     ]} onSubmit={b => submitModal(`messages/${m.id}/resolve`, b, 'Email decision saved.')} />; }
+    case 'inquiry-decline': { const q = modal.inquiry; return <FormModal {...modalProps} title={`Decline order request Q${q.number}`} description={`${q.customer} is not emailed: replies to unverified addresses could be used to send mail to someone who never asked. Contact them yourself if you want to.`} submitLabel="Decline request" fields={[{ name: 'reason', label: 'Reason (kept in the audit trail)', maxLength: 200, placeholder: 'e.g. Outside what we sell' }]} onSubmit={b => submitModal(`inquiries/${q.id}/decline`, b, 'Order request declined.')} />; }
     case 'job-fund': return <FormModal {...modalProps} title={`Record payment for job #${j.number}`} description={`Records the customer's prepayment of ${usd(j.quote.price)}. It is held as a liability and only becomes revenue when the customer accepts the report. In sandbox mode this is a simulated payment.`} submitLabel="Record payment" fields={[{ name: 'paymentRef', label: 'Payment reference', maxLength: 80, defaultValue: `SIM-${String(j.number).padStart(4, '0')}` }]} onSubmit={b => submitModal(`jobs/${j.id}/fund`, b, 'Payment recorded and held.')} />;
     case 'job-revise': return <FormModal {...modalProps} title={`Return job #${j.number} for revision`} description="Your note goes to the writer with the next attempt. If no attempts are left, the job fails and the customer is refunded." submitLabel="Return for revision" fields={[{ name: 'note', label: 'What needs to change', maxLength: 300 }]} onSubmit={b => submitModal(`jobs/${j.id}/revise`, b, 'Returned for revision.')} />;
     case 'job-dispute': return <FormModal {...modalProps} title={`Customer dispute on job #${j.number}`} description="Books the revenue and a full refund, so the agent's refund rate reflects it. The research cost stays with the agent." submitLabel="Refund customer" fields={[{ name: 'reason', label: 'Dispute reason', maxLength: 300 }]} onSubmit={b => submitModal(`jobs/${j.id}/dispute`, b, 'Customer refunded.')} />;
@@ -217,6 +257,7 @@ export function renderPilotModal(modal, { state, modalProps, submitModal }) {
       { name: 'minMargin', label: 'Minimum worst-case margin (%)', type: 'number', min: '0', max: '90', defaultValue: p.minMargin },
       { name: 'liveProviderAllowed', label: 'Permit the live provider (real API spend)', type: 'checkbox', defaultValue: p.liveProviderAllowed },
       { name: 'notifyCustomers', label: 'Email customers automatically (quote, delivery, receipt, refund)', type: 'checkbox', defaultValue: p.notifyCustomers },
+      { name: 'publicOrders', label: 'Public order page takes requests (needs an order link)', type: 'checkbox', defaultValue: p.publicOrders },
     ]} onSubmit={b => { const reviewCosts = {}; for (const k of Object.keys(state.tiers)) { reviewCosts[k] = b[`review_${k}`]; delete b[`review_${k}`]; } submitModal('pilot/settings', { ...b, reviewCosts }, 'Pilot policy updated.'); }} />; }
     default: return null;
   }

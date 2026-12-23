@@ -19,6 +19,8 @@ export const ACTION_ROLES = Object.freeze({
   // Retainers and customer messages: operators run them; turning customer emails on is pilot policy (owner).
   createRetainer: 'operator', pauseRetainer: 'operator', resumeRetainer: 'operator', cancelRetainer: 'operator', issueRetainers: 'operator',
   sendMessage: 'operator', recordMessage: 'operator', resolveMessage: 'operator',
+  // Public order page: the owner creates or rotates its link; operators quote or decline requests.
+  setOrderLink: 'owner', submitInquiry: 'operator', quoteInquiry: 'operator', declineInquiry: 'operator',
 });
 
 // Actions the background scheduler may run on its own; it never touches capital, policy or grants.
@@ -29,6 +31,8 @@ const PROVIDER_ACTIONS = new Set(['paymentReceived']);
 // A customer, through the link issued for their job, may only accept or dispute that delivery.
 // The engine additionally checks that the job is the one the link names.
 const CUSTOMER_ACTIONS = new Set(['customerAccept', 'customerDispute']);
+// A visitor to the public order page may only submit a request; it prices, charges and emails nothing.
+const PUBLIC_ACTIONS = new Set(['submitInquiry']);
 
 export function hasRole(role, minimum) {
   return role in RANK && RANK[role] >= RANK[minimum];
@@ -41,6 +45,7 @@ export function authorizeAction(actor, action) {
   if (actor.kind === 'agent') return { ok: false, status: 403, reason: 'Agents cannot perform control-plane actions.' };
   if (actor.kind === 'system') return SYSTEM_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'The scheduler cannot perform this action.' };
   if (actor.kind === 'provider') return PROVIDER_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'A payment provider can only confirm payments.' };
+  if (actor.kind === 'public') return PUBLIC_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'The order page can only submit a request.' };
   if (actor.kind === 'customer') return CUSTOMER_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'A customer link can only accept or dispute a delivery.' };
   if (actor.kind !== 'user' || !hasRole(actor.role, minimum)) return { ok: false, status: 403, reason: `This action requires the ${minimum} role.` };
   return { ok: true };

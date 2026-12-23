@@ -1,4 +1,4 @@
-# HTTP API (v1.3)
+# HTTP API (v1.4)
 
 All routes are under `/api`. Money fields are integer USD cents. Mutations return the full presented workspace state unless noted. Errors return `{ "error": "message", "requestId": "…" }` (plus `details` for refused grants) with an appropriate status: 400 invalid input, 401 unauthenticated, 403 forbidden role or cross-origin write, 404 unknown resource, 409 invalid state transition, 413 oversized body (32 KiB limit), 423 workspace frozen, 429 rate limited.
 
@@ -84,6 +84,21 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 
 The browser page is `/portal/:link`. A link authorises only these actions on its one job; an unknown link returns 404.
 
+## Public order page
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/order/:link` | Organization name, whether the page takes requests, templates and tiers with list prices and the Verified surcharge |
+| POST | `/order/:link` | `{customer, email, question, scope?, audience?, template, tier, factCheck}` → `201 {number, message}`. 404 for an unknown link, 409 when the page is closed or the request repeats a waiting one, 429 when rate limited or 25 requests are waiting |
+
+The browser page is `/order/:link`. Operator routes for requests:
+
+| Method | Path | Role | Purpose |
+| --- | --- | --- | --- |
+| POST | `/pilot/order-link` | owner | Create or replace the order link; `{remove: true}` removes it |
+| POST | `/inquiries/:id/quote` | operator | Quote the request as a new job with its own customer link |
+| POST | `/inquiries/:id/decline` | operator | `{reason}`; the visitor is not emailed |
+
 ## Payment webhook
 
 | Method | Path | Auth | Purpose |
@@ -105,6 +120,9 @@ The browser page is `/portal/:link`. A link authorises only these actions on its
 | POST | `/api-keys/:id/revoke` | owner | Revoke |
 | GET | `/backup` | owner | Consistent SQLite snapshot download |
 | GET | `/metrics` | auditor or metrics token | Prometheus text format |
+| GET | `/alerts` | viewer | Current alerts, recent alert history and where alerts are sent |
+| GET | `/checkpoints` | auditor | Signed checkpoints, the signing public key (or null) and where they are published |
+| POST | `/checkpoints` | owner | Write a checkpoint now (refused if the chains do not verify) |
 
 Example:
 

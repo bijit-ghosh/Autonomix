@@ -12,7 +12,9 @@ import { randomBytes } from 'node:crypto';
 const SYSTEM = { kind: 'system', id: 'scheduler', label: 'scheduler' };
 
 // Customer messages: one send per message id; a crash mid-send leaves it unknown, never resent automatically.
-export function createRuntime({ store, adapter = createSimMarketAdapter(), simWriter = createSimWriterAdapter(), liveWriter = null, mailer = createSimMailer(), publicUrl = '', log = () => {} }) {
+// Operational alerts: synced to a durable log; sent to the operator's webhook when one is configured (at least once).
+// Checkpoints: signed heads of the hash chains, written periodically and published to the same webhook.
+export function createRuntime({ store, adapter = createSimMarketAdapter(), simWriter = createSimWriterAdapter(), liveWriter = null, mailer = createSimMailer(), publicUrl = '', signer = null, alertSink = null, checkpointEveryMs = 24 * 3_600_000, alertEveryMs = 30_000, log = () => {} }) {
   const adapters = new Map([[adapter.name, adapter], [simWriter.name, simWriter]]);
   if (liveWriter) adapters.set(liveWriter.name, liveWriter);
   const adapterFor = intent => adapters.get(intent.adapter) || adapter;
@@ -193,11 +195,54 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), simWr
     return recovered + restored + mail;
   }
 
+  // ---- operational alerts ----------------------------------------------------------
+  const lastAlertSync = new Map();
+  async function syncAlerts(orgId) {
+    const current = store.get(orgId).alerts;
+    const changed = store.syncAlerts(orgId, current);
+    if (changed.opened || changed.resolved) log(changed.opened ? 'warn' : 'info', 'alerts_changed', { orgId, ...changed, open: current.length });
+    if (!alertSink) return changed;
+    const workspace = store.org(orgId)?.name || orgId;
+    for (const row of store.alertDeliveries(orgId)) {
+      const kind = row.resolved_at ? 'resolved' : 'opened';
+      const alert = { key: row.key, severity: row.severity, area: row.area, title: row.title, detail: row.detail, openedAt: row.opened_at, resolvedAt: row.resolved_at };
+      const result = await alertSink.send({ type: `alert.${kind}`, orgId, workspace, at: new Date().toISOString(), alert,
+        text: `${kind === 'resolved' ? 'Resolved' : row.severity.toUpperCase()}: ${row.title} — ${workspace}${kind === 'opened' && row.detail ? `. ${row.detail}` : ''}` }, `${orgId}:${row.key}:${kind}:${row.opened_at}`);
+      if (result.ok) store.markAlertSent(orgId, row.key, kind);
+      else { store.markAlertFailed(orgId, row.key, result.error || 'failed'); log('warn', 'alert_delivery_failed', { orgId, key: row.key, error: result.error }); }
+    }
+    return changed;
+  }
+
+  // ---- signed checkpoints ----------------------------------------------------------
+  function checkpoint(orgId, { force = false } = {}) {
+    return withLock(orgId, async () => {
+      const created = store.createCheckpoint(orgId, signer, { force });
+      if (created) log('info', 'checkpoint_created', { orgId, seq: created.seq, signed: Boolean(created.signature) });
+      await publishCheckpoints(orgId);
+      return created;
+    });
+  }
+  async function publishCheckpoints(orgId) {
+    if (!alertSink) return 0;
+    let sent = 0;
+    for (const c of store.unpublishedCheckpoints(orgId, alertSink.host)) {
+      const result = await alertSink.send({ type: 'checkpoint.created', orgId, workspace: store.org(orgId)?.name || orgId, at: new Date().toISOString(), checkpoint: c, publicKey: signer?.publicKeyPem || null,
+        text: `Audit checkpoint ${c.seq} for ${store.org(orgId)?.name || orgId}: journal ${c.journal.count} entries (head ${c.journal.head.slice(0, 12)}…)${c.signature ? `, signed by key ${c.keyId}` : ', unsigned'}.` }, `${orgId}:checkpoint:${c.seq}`);
+      if (!result.ok) { log('warn', 'checkpoint_publish_failed', { orgId, seq: c.seq, error: result.error }); break; }
+      store.markCheckpointPublished(orgId, c.seq, alertSink.host); sent++;
+    }
+    return sent;
+  }
+  const checkpointDue = orgId => { const last = store.checkpoints(orgId, 1)[0]; return !last || Date.now() - Date.parse(last.at) >= checkpointEveryMs; };
+
   async function tick() {
     for (const orgId of store.orgIds()) {
       try {
         if (dueRetainers(orgId)) await issueRetainers(orgId);
         if (pendingMail(orgId)) await flushOutbox(orgId);
+        if (Date.now() - (lastAlertSync.get(orgId) || 0) >= alertEveryMs) { lastAlertSync.set(orgId, Date.now()); await syncAlerts(orgId); }
+        if (checkpointDue(orgId)) await checkpoint(orgId);
       } catch (error) { log('warn', 'scheduler_failed', { orgId, error: error.message }); }
     }
     for (const orgId of store.orgIds()) {
@@ -214,6 +259,9 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), simWr
   return {
     adapter, stats, runCycle, runJob, reconcile, recover, issueRetainers, flushOutbox, flushSoon, liveResearchConfigured: Boolean(liveWriter),
     mail: { adapter: mailer.name, live: Boolean(mailer.live), host: mailer.host || null, publicUrl: publicUrl || null },
+    syncAlerts, checkpoint, publishCheckpoints,
+    alerting: { configured: Boolean(alertSink), host: alertSink?.host || null, signed: Boolean(alertSink?.signed) },
+    signing: signer ? { algorithm: signer.algorithm, keyId: signer.keyId, publicKey: signer.publicKeyPem } : null,
     research: orgId => { const w = researchWriter(orgId); return { writer: w.name, live: w.live, liveConfigured: Boolean(liveWriter), model: liveWriter?.model || null }; },
     start(intervalMs = 1000) { if (!timer) { timer = setInterval(() => { tick().catch(() => {}); }, intervalMs); timer.unref?.(); } },
     stop() { clearInterval(timer); timer = null; },

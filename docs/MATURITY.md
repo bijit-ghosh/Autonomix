@@ -1,4 +1,4 @@
-# Maturity assessment (v1.3, 2026-12-22)
+# Maturity assessment (v1.4, 2026-12-23)
 
 Two different questions get two different scores.
 
@@ -7,23 +7,24 @@ Two different questions get two different scores.
 
 ## Platform maturity
 
-| Capability | v0.1 | v1.1 | v1.2 | v1.3 | Evidence | What remains |
-| --- | --- | --- | --- | --- | --- | --- |
-| Double-entry ledger | 2 | 10 | 10 | 10 | Balanced per-asset postings, reversals, rebuild = cached balances, append-only triggers, invariant tests | Multi-currency; bank statement matching |
-| Reservations and durable intents | 0 | 10 | 10 | 10 | Reserve before dispatch, re-check at dispatch, idempotent recording; v1.2 saves every finished provider result before recording it | — |
-| Unknown-outcome reconciliation | 0 | 10 | 10 | 10 | Timeouts → unknown, exposure held; v1.2 recovers a finished call after a crash from the saved result (tested) | Provider-specific settlement windows |
-| Compute-to-cash circuit breaker | 1 | 10 | 10 | 10 | Four states with hysteresis, tested thresholds | Metered real pricing over time |
-| Progressive autonomy | 3 | 10 | 10 | 10 | Owner-signed, one-tier, version-bound, expiring, revocable grants | Live evidence (T2+ correctly unreachable in simulation) |
-| Governed improvement | 2 | 10 | 10 | 10 | Held-out evaluation, approval gate, canary, rollback | Real code/prompt candidates in isolated sandboxes |
-| Identity, roles, tenancy | 0 | 9 | 10 | 10 | Sessions, scrypt, RBAC, API keys, org isolation; v1.2 two-factor sign-in (RFC 6238 codes, single use, tested against reference values) | Single sign-on (SAML/OIDC) for large enterprises |
-| Audit and evidence | 2 | 10 | 10 | 10 | Hash-chained journal and audit, tamper detection, exports | External anchoring of head hashes |
-| Truthfulness gate | 0 | 6 | 7 | 8 | Nine checks before delivery including provenance and quoted support for every source; human review; v1.3 applies a gate to every automated customer email (amounts must match the job, no guarantees, no secrets) | Fact checking of findings |
-| Research pilot (first paid workflow) | — | 8 | 9 | 9 | v1.2: tier-priced review, margin guard, customer link (pay, read, accept, dispute), signed payment webhook with retry safety, go-live checklist; browser-tested end to end | A specific payment provider connected; a measured live cohort |
-| Growth features (templates, retainers, customer email, unit economics) | — | — | — | 9 | v1.3: four templates; weekly/monthly retainers with margin guard and no back-fill; customer emails with the durable send protocol (unknown never resent) and crash recovery; unit economics by template, tier and channel; browser-tested | The HTTP mailer is tested against a fake server, not a real provider; no stored-card subscriptions |
-| Operations | 2 | 9 | 9 | 9 | Container, Render blueprint, health/readiness, metrics, logs, backups, migrations (v1.1 → v1.2 upgrade tested), graceful shutdown; sandbox-validated image | Managed database to run more than one server; external alerting |
-| Test coverage | 5 | 10 | 10 | 10 | 100 unit/API + 14 browser tests; CI with dependency audit and container build | — |
+| Capability | v0.1 | v1.1 | v1.2 | v1.3 | v1.4 | Evidence | What remains |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Double-entry ledger | 2 | 10 | 10 | 10 | 10 | Balanced per-asset postings, reversals, rebuild = cached balances, append-only triggers, invariant tests | Multi-currency; bank statement matching |
+| Reservations and durable intents | 0 | 10 | 10 | 10 | 10 | Reserve before dispatch, re-check at dispatch, idempotent recording; v1.2 saves every finished provider result before recording it | — |
+| Unknown-outcome reconciliation | 0 | 10 | 10 | 10 | 10 | Timeouts → unknown, exposure held; v1.2 recovers a finished call after a crash from the saved result (tested) | Provider-specific settlement windows |
+| Compute-to-cash circuit breaker | 1 | 10 | 10 | 10 | 10 | Four states with hysteresis, tested thresholds | Metered real pricing over time |
+| Progressive autonomy | 3 | 10 | 10 | 10 | 10 | Owner-signed, one-tier, version-bound, expiring, revocable grants | Live evidence (T2+ correctly unreachable in simulation) |
+| Governed improvement | 2 | 10 | 10 | 10 | 10 | Held-out evaluation, approval gate, canary, rollback | Real code/prompt candidates in isolated sandboxes |
+| Identity, roles, tenancy | 0 | 9 | 10 | 10 | 10 | Sessions, scrypt, RBAC, API keys, org isolation; v1.2 two-factor sign-in (RFC 6238 codes, single use, tested against reference values) | Single sign-on (SAML/OIDC) for large enterprises |
+| Audit and evidence | 2 | 10 | 10 | 10 | 10 | Hash-chained journal and audit, tamper detection, exports; v1.4 daily Ed25519-signed checkpoints (key outside the database, append-only, published by webhook) and an offline checker that catches a rebuilt history (tested with a forged export) | A public timestamping service or transparency log, so the operator cannot quietly withhold checkpoints |
+| Truthfulness gate | 0 | 6 | 7 | 8 | 9 | Nine checks before delivery including provenance and quoted support for every source; human review; v1.3 gate on every customer email; v1.4 optional claim-by-claim fact check of every cited sentence against its quoted sources, by a separate checker pass | Checking the sources themselves; the live checker exercised on real traffic |
+| Research pilot (first paid workflow) | — | 8 | 9 | 9 | 9 | v1.2: tier-priced review, margin guard, customer link (pay, read, accept, dispute), signed payment webhook with retry safety, go-live checklist; browser-tested end to end; v1.4 adds a public order page with operator-reviewed quotes | A specific payment provider connected; a measured live cohort |
+| Growth features (templates, retainers, customer email, unit economics) | — | — | — | 9 | 9 | v1.3: four templates; weekly/monthly retainers with margin guard and no back-fill; customer emails with the durable send protocol (unknown never resent) and crash recovery; unit economics by template, tier and channel; browser-tested | The HTTP mailer is tested against a fake server, not a real provider; no stored-card subscriptions |
+| Trust features (verified reports, order page, alerts, checkpoints) | — | — | — | — | 9 | v1.4: Verified surcharge per tier, worst case includes the checker call, unknown checker outcomes reconciled; order page with rate limits, a 25-request cap, constant-time link checks and no email before an operator quotes; ten-item go-live checklist; browser-tested | The live checker and the alert webhook are tested against stand-ins, not real providers |
+| Operations | 2 | 9 | 9 | 9 | 9 | Container, Render blueprint, health/readiness, metrics, logs, backups, migrations (v1.3 → v1.4 upgrade tested), graceful shutdown; v1.4 alerts computed from state and sent to a signed webhook with retries | Managed database to run more than one server |
+| Test coverage | 5 | 10 | 10 | 10 | 10 | 121 unit/API + 15 browser tests; CI with dependency audit and container build | — |
 
-**Platform overall: 9.6 / 10** (unchanged rounding: v1.3 added a new capability at 9 and raised the truthfulness gate to 8). The remaining points are fact checking, single sign-on, horizontal scale, anchoring and a real email provider check — all known, none blocking a small live pilot.
+**Platform overall: 9.7 / 10.** v1.4 raised the truthfulness gate to 9, closed external alerting and signed anchoring of the audit heads, and added a trust capability at 9. What remains is known and does not block a small live pilot: checking sources themselves, single sign-on, a server database for horizontal scale, a public timestamping service, and checks against real email, alert and payment providers.
 
 ## Live commercial readiness: 6 / 10
 
@@ -32,6 +33,8 @@ Two different questions get two different scores.
 | Product can take a job from quote to cash with full accounting | Done (simulated money) |
 | Pricing leaves margin after review | Done: Brief margin moved from about 49% to about 80% in the sandbox run; quotes below the minimum margin are refused |
 | Customer self-service for payment, delivery and acceptance | Done (customer link) |
+| New customers can ask for work without the operator in the loop | Done (order page, v1.4); an operator still quotes each request |
+| Problems reach someone outside the console | Available (v1.4 alert webhook); needs an incident channel configured |
 | Owner accounts protected with two-factor | Available; each owner must turn it on |
 | Customer communication automated | Done (simulated mailer); a real email service needs four server settings and an owner's opt-in |
 | A real payment provider connected | Not done: the webhook contract is ready; a provider translator and account are needed |

@@ -6,7 +6,7 @@ import { createRuntime } from './runtime.js';
 async function liveWriterFromEnv() {
   if (process.env.AUTONOMIX_RESEARCH_PROVIDER !== 'claude') return null;
   const { createClaudeWriterAdapter } = await import('../adapters/research/claude-writer.js');
-  return createClaudeWriterAdapter({ model: process.env.AUTONOMIX_RESEARCH_MODEL || undefined });
+  return createClaudeWriterAdapter({ model: process.env.AUTONOMIX_RESEARCH_MODEL || undefined, checkerModel: process.env.AUTONOMIX_CHECKER_MODEL || undefined });
 }
 
 // The live mailer is built only when every email setting is present; owners must still turn customer emails on.
@@ -18,6 +18,20 @@ async function mailerFromEnv() {
   return createHttpMailer({ url, apiKey, from });
 }
 
+// Operational alerts and checkpoint publication go to one webhook chosen by the operator (optional).
+async function alertSinkFromEnv() {
+  const url = process.env.AUTONOMIX_ALERT_WEBHOOK_URL;
+  if (!url) return null;
+  const { createAlertWebhook } = await import('../adapters/notify/alert-webhook.js');
+  return createAlertWebhook({ url, secret: process.env.AUTONOMIX_ALERT_WEBHOOK_SECRET || '' });
+}
+// Audit checkpoints are signed only with a key from the environment (never stored in the database).
+async function signerFromEnv() {
+  if (!process.env.AUTONOMIX_CHECKPOINT_KEY) return null;
+  const { createCheckpointSigner } = await import('../adapters/identity/checkpoint-signer.js');
+  return createCheckpointSigner(process.env.AUTONOMIX_CHECKPOINT_KEY);
+}
+
 const production = process.env.NODE_ENV === 'production';
 const level = process.env.LOG_LEVEL || 'info';
 const levels = { debug: 0, info: 1, warn: 2, error: 3, silent: 9 };
@@ -26,7 +40,12 @@ const log = (lvl, msg, data = {}) => { if (levels[lvl] >= (levels[level] ?? 1)) 
 const store = createStore(process.env.AUTONOMIX_DB_PATH || 'data/autonomix.sqlite');
 const liveWriter = await liveWriterFromEnv();
 const mailer = await mailerFromEnv();
-const runtime = createRuntime({ store, log, liveWriter, mailer, publicUrl: process.env.AUTONOMIX_PUBLIC_URL || '' });
+const alertSink = await alertSinkFromEnv();
+const signer = await signerFromEnv();
+const runtime = createRuntime({ store, log, liveWriter, mailer, alertSink, signer, publicUrl: process.env.AUTONOMIX_PUBLIC_URL || '',
+  checkpointEveryMs: Number(process.env.AUTONOMIX_CHECKPOINT_HOURS || 24) * 3_600_000 });
+if (signer) log('info', 'checkpoint_signing_configured', { keyId: signer.keyId });
+if (alertSink) log('info', 'alert_webhook_configured', { host: alertSink.host, signed: alertSink.signed });
 if (mailer) log('warn', 'live_mailer_configured', { host: mailer.host, note: 'Real customer emails once an owner turns them on in the pilot policy.' });
 if (liveWriter) log('warn', 'live_research_provider_configured', { model: liveWriter.model, note: 'Real API spend once an owner permits it in the workspace.' });
 runtime.recover();
@@ -43,6 +62,7 @@ const app = createApp({
     paymentWebhookSecret: process.env.AUTONOMIX_PAYMENT_WEBHOOK_SECRET || '',
     loginMax: Number(process.env.AUTONOMIX_LOGIN_RATE || 10),
     apiMax: Number(process.env.AUTONOMIX_API_RATE || 600),
+    orderMax: Number(process.env.AUTONOMIX_ORDER_RATE || 5),
   },
 });
 const server = app.listen(port, process.env.HOST || '0.0.0.0', () => log('info', 'listening', { port, version: VERSION, mode: 'simulation', setupRequired: store.needsSetup() }));

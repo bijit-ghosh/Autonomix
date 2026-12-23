@@ -268,6 +268,64 @@ test('retainer: a monthly competitor watch issues a quoted job and emails the cu
   expect(errors).toEqual([]);
 });
 
+test('order page: a visitor asks for a verified report, an operator quotes it and the customer sees the fact check', async ({ page, browser }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await signIn(page);
+  const state = (await api(page, 'state')).body;
+  const agent = state.agents.filter(a => a.status === 'active' && !['restricted', 'frozen'].includes(a.breaker)).sort((x, y) => y.balance - x.balance)[0];
+  expect((await api(page, 'pilot/settings', 'POST', { minTier: 0, agentId: agent.id, maxAttempts: 3, maxOpenJobs: 20, enabled: true, publicOrders: true })).status).toBe(200);
+  await page.getByRole('button', { name: 'Research pilot' }).click();
+  await page.getByRole('button', { name: 'Create order link' }).click();
+  await expect(page.getByRole('button', { name: 'Copy order link' })).toBeVisible();
+  const link = (await api(page, 'state')).body.orderLink.link;
+  const visitor = await browser.newPage();
+  visitor.on('pageerror', error => errors.push(error.message));
+  await visitor.goto(`/order/${link}`);
+  await visitor.getByText('Market scan', { exact: true }).click();
+  await visitor.getByText(/^Brief · from/).click();
+  await visitor.getByRole('checkbox').check();
+  await expect(visitor.getByText(/list price \$69\.00/)).toBeVisible();
+  await visitor.getByLabel('Your question').fill('How large is the market for AI agent spend controls in mid-size firms?');
+  await visitor.getByLabel('Name or company').fill('Wingtip Partners');
+  await visitor.getByLabel('Email for your quote').fill('lead@wingtip.test');
+  await visitor.getByRole('button', { name: 'Request a quote' }).click();
+  await expect(visitor.getByRole('heading', { name: /Request Q\d+ received/ })).toBeVisible();
+  expect((await visitor.request.get('/api/order/not.a-real-order-link-0000000000000000')).status()).toBe(404);
+  await page.reload();
+  await page.getByRole('button', { name: 'Research pilot' }).click();
+  const row = page.getByRole('table', { name: 'Order requests' }).getByRole('row').filter({ hasText: 'Wingtip Partners' });
+  await expect(row.getByText('Market scan · Brief · Verified')).toBeVisible();
+  await row.getByRole('button', { name: 'Quote' }).click();
+  await expect(row.getByText('Quoted')).toBeVisible();
+  const job = (await api(page, 'jobs')).body.find(j => j.customer === 'Wingtip Partners');
+  expect(job.brief.factCheck).toBe(true);
+  expect(job.quote.price).toBe(6900);
+  const customer = await browser.newPage();
+  customer.on('pageerror', error => errors.push(error.message));
+  await customer.goto(`/portal/${job.portal.link}`);
+  await customer.getByRole('button', { name: /Pay \$69\.00 \(simulated\)/ }).click();
+  await expect(customer.getByRole('status')).toHaveText('Payment received. Research starts shortly.');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = (await api(page, `jobs/${job.id}`)).body;
+    if (current.status === 'in_review') break;
+    if (current.status === 'producing') { await api(page, 'reconcile', 'POST', {}); continue; }
+    await api(page, `jobs/${job.id}/produce`, 'POST', {});
+  }
+  const produced = (await api(page, `jobs/${job.id}`)).body;
+  expect(produced.status).toBe('in_review');
+  expect(produced.report.verification.checks.find(c => c.id === 'factcheck').passed).toBe(true);
+  expect((await api(page, `jobs/${job.id}/approve`, 'POST', {})).status).toBe(200);
+  await customer.reload();
+  await expect(customer.getByText(/Verified: \d+ cited claims were each checked/)).toBeVisible();
+  await page.getByRole('button', { name: 'Audit' }).click();
+  await expect(page.getByRole('heading', { name: 'Signed checkpoints' })).toBeVisible();
+  await page.getByRole('button', { name: 'Write checkpoint now' }).click();
+  await expect(page.getByRole('table', { name: 'Signed checkpoints' }).getByText('unsigned').first()).toBeVisible();
+  expect(errors).toEqual([]);
+  await visitor.close(); await customer.close();
+});
+
 test('owner invites a viewer who can read but not operate', async ({ page, browser }) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Settings' }).click();

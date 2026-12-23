@@ -34,6 +34,15 @@ export const TEMPLATES = Object.freeze({
 });
 
 /**
+ * Verified option (fact check): every cited claim is checked in a separate pass against the passages
+ * quoted from its sources. The surcharge pays for that pass and the longer review; the quote's worst
+ * case adds one more request at its ceiling. A claim that the checker finds unsupported fails delivery.
+ * This proves each claim is backed by what its sources say, not that the sources are right.
+ */
+export const FACT_CHECK = Object.freeze({ label: 'Verified', surcharge: { brief: 2_000, standard: 5_000, deep: 10_000 }, maxClaims: 300, maxUnclearShare: 0.1 });
+export const VERDICTS = Object.freeze(['supported', 'unsupported', 'unclear']);
+
+/**
  * Provider price sheet used for quotes, in cents per million tokens (and cents per search).
  * These are configuration, not facts about any provider: the owner sets them from the
  * provider's current price list. `fallback` rates price a second model that may run when
@@ -73,8 +82,10 @@ export function validateBrief(input = {}) {
   if (!sections.some(s => s.toLowerCase() === 'sources')) sections = [...sections, 'Sources'];
   const seen = new Set();
   for (const s of sections) { const k = s.toLowerCase(); if (seen.has(k)) throw new ResearchError('Section headings must be unique.'); seen.add(k); }
+  if (input.factCheck !== undefined && typeof input.factCheck !== 'boolean') throw new ResearchError('Verified (fact check) must be true or false.');
+  const factCheck = input.factCheck === true;
   const spec = REPORT_TIERS[tier];
-  return { tier, template, question, audience, scope, sections, maxWords: spec.maxWords, minWords: spec.minWords, minSources: spec.minSources, maxSearches: spec.maxSearches };
+  return { tier, template, factCheck, question, audience, scope, sections, maxWords: spec.maxWords, minWords: spec.minWords, minSources: spec.minSources, maxSearches: spec.maxSearches };
 }
 
 /** Validates a rate sheet supplied by an owner. All values are nonnegative integers. */
@@ -103,11 +114,13 @@ export function quoteResearch(brief, rates = DEFAULT_RATES, { priceFactor = 1, r
   const inRate = Math.max(rates.inputPerMTok, rates.fallbackInputPerMTok);
   const outRate = Math.max(rates.outputPerMTok, rates.fallbackOutputPerMTok);
   const worstRequest = perTok(rates.maxInputTokens, inRate) + perTok(rates.maxOutputTokens, outRate);
-  const maxCost = Math.max(1, Math.ceil(worstRequest * rates.maxRequests * 2 + brief.maxSearches * rates.perSearch + rates.perRequestOverhead * rates.maxRequests));
+  // A verified job adds one checking request, priced at its ceiling like every other request.
+  const requests = rates.maxRequests + (brief.factCheck ? 1 : 0);
+  const maxCost = Math.max(1, Math.ceil(worstRequest * requests * 2 + brief.maxSearches * rates.perSearch + rates.perRequestOverhead * requests));
   const expectedTokensOut = Math.round(brief.maxWords * 1.4 * 3); // draft text plus reasoning
   const expectedTokensIn = 30_000 + brief.maxSearches * 6_000;
   const expectedCost = Math.max(1, Math.min(maxCost, Math.round(perTok(expectedTokensIn, rates.inputPerMTok) + perTok(expectedTokensOut, rates.outputPerMTok) + Math.ceil(brief.maxSearches * 0.7) * rates.perSearch + rates.perRequestOverhead)));
-  const price = Math.round(spec.price * priceFactor);
+  const price = Math.round((spec.price + (brief.factCheck ? FACT_CHECK.surcharge[brief.tier] : 0)) * priceFactor);
   return { price, expectedCost, maxCost, reviewCost, deliveryCycles: spec.deliveryCycles,
     expectedMargin: price ? (price - expectedCost - reviewCost) / price : 0, worstCaseMargin: price ? (price - maxCost - reviewCost) / price : 0 };
 }
@@ -167,6 +180,35 @@ export function parseReport(markdown) {
   return { title, sections: sections.map(s => ({ heading: s.heading, words: s.body.join(' ').split(/\s+/).filter(Boolean).length })), sources, citations, words, paragraphs, bodyText };
 }
 
+const SENTENCE_END = /(?<=[.!?](?:\s*\[\d{1,3}\])*)\s+(?=[A-Z0-9"'(\[])/;
+/**
+ * Cited claims of a report: every sentence in the body that carries a citation, numbered in order.
+ * The domain and every checker derive the same list from the same text, so a checker cannot skip a claim.
+ */
+export function extractClaims(markdown) {
+  const r = parseReport(markdown);
+  const claims = [];
+  for (const paragraph of r.paragraphs) {
+    for (const raw of paragraph.replace(/\s+/g, ' ').split(SENTENCE_END)) {
+      const sentence = raw.trim();
+      if (!HAS_CITE.test(sentence)) continue;
+      claims.push({ id: `c${claims.length + 1}`, text: sentence.slice(0, 500), cites: [...new Set([...sentence.matchAll(CITE)].map(m => Number(m[1])))] });
+    }
+  }
+  return claims;
+}
+
+/** Summarizes a checker's verdicts against the claims of the report it was given. */
+export function factCheckSummary(markdown, factCheck) {
+  const claims = extractClaims(markdown);
+  const byId = new Map((Array.isArray(factCheck?.verdicts) ? factCheck.verdicts : []).filter(v => v && VERDICTS.includes(v.verdict)).map(v => [v.id, v]));
+  const missing = claims.filter(c => !byId.has(c.id));
+  const unsupported = claims.filter(c => byId.get(c.id)?.verdict === 'unsupported').map(c => ({ id: c.id, text: c.text, note: String(byId.get(c.id).note || '').slice(0, 200) }));
+  const unclear = claims.filter(c => byId.get(c.id)?.verdict === 'unclear').length;
+  return { checker: typeof factCheck?.checker === 'string' ? factCheck.checker.slice(0, 60) : null, error: typeof factCheck?.error === 'string' ? factCheck.error.slice(0, 200) : null,
+    claims: claims.length, checked: claims.length - missing.length, supported: claims.length - missing.length - unsupported.length - unclear, unsupported, unclear, missing: missing.length };
+}
+
 /** Normalizes a URL for comparison: lowercase host, no trailing slash, fragment or tracking query. */
 export function normalizeUrl(url) {
   try {
@@ -182,7 +224,7 @@ export function normalizeUrl(url) {
  * has the sold shape, cites only sources the producer actually retrieved, backs each source with a
  * passage quoted from it, and makes no unsupported figures or guarantees. They do not prove the findings are true; human review stays in the loop.
  */
-export function verifyReport(brief, markdown, { retrievedUrls = [], simulated = false, evidence } = {}) {
+export function verifyReport(brief, markdown, { retrievedUrls = [], simulated = false, evidence, factCheck } = {}) {
   const r = parseReport(markdown);
   const checks = [];
   const add = (id, label, passed, detail) => checks.push({ id, label, passed: Boolean(passed), detail });
@@ -222,10 +264,27 @@ export function verifyReport(brief, markdown, { retrievedUrls = [], simulated = 
   const overclaims = OVERCLAIMS.filter(rx => rx.test(r.bodyText)).map(rx => r.bodyText.match(rx)[0]);
   add('claims', 'No guarantees or certainty claims', !overclaims.length, overclaims.length ? `Found: ${[...new Set(overclaims)].join(', ')}` : 'None found');
 
+  // Verified jobs: every cited claim must be checked, none unsupported, and at most 10% unclear.
+  let fact = null;
+  if (brief.factCheck) {
+    fact = factCheckSummary(markdown, factCheck);
+    const limit = Math.floor(fact.claims * FACT_CHECK.maxUnclearShare);
+    const tooMany = fact.claims > FACT_CHECK.maxClaims;
+    add('factcheck', 'Every cited claim is supported by its quoted sources (fact check)',
+      !tooMany && fact.claims > 0 && !fact.missing && !fact.unsupported.length && fact.unclear <= limit,
+      tooMany ? `${fact.claims} cited claims; the fact check covers at most ${FACT_CHECK.maxClaims}`
+        : !fact.claims ? 'No cited claims to check'
+        : fact.error && fact.missing ? `Fact check did not complete: ${fact.error}`
+        : fact.missing ? `${fact.missing} of ${fact.claims} claims were not checked`
+        : fact.unsupported.length ? `Unsupported: ${fact.unsupported.slice(0, 2).map(c => `"${c.text.slice(0, 90)}"${c.note ? ` (${c.note.slice(0, 80)})` : ''}`).join('; ')}${fact.unsupported.length > 2 ? ` and ${fact.unsupported.length - 2} more` : ''}`
+        : fact.unclear > limit ? `${fact.unclear} of ${fact.claims} claims unclear (at most ${limit} allowed)`
+        : `${fact.supported} of ${fact.claims} claims supported${fact.unclear ? `, ${fact.unclear} unclear` : ''}${fact.checker ? ` · checked by ${fact.checker}` : ''}`);
+  }
+
   if (simulated) add('disclosure', 'Simulated report is labelled as simulated', /simulat/i.test(markdown.slice(0, 600)), 'Sandbox reports must say so at the top');
 
   const passed = checks.every(c => c.passed);
-  return { passed, checks, words: r.words, sources: r.sources.length, citations: r.citations.length, title: r.title };
+  return { passed, checks, words: r.words, sources: r.sources.length, citations: r.citations.length, title: r.title, ...(fact ? { factCheck: { ...fact, unsupported: fact.unsupported.slice(0, 5) } } : {}) };
 }
 
 /** Stable short fingerprint of a deliverable for audit records (FNV-1a, not a security hash). */

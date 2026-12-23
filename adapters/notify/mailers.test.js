@@ -38,3 +38,22 @@ test('HTTP mailer refuses plain-HTTP endpoints and missing settings', () => {
   assert.throws(() => createHttpMailer({ url: 'http://mail.example.test', apiKey: 'k', from: 'a@example.test' }), /HTTPS/);
   assert.throws(() => createHttpMailer({ url: 'https://mail.example.test', apiKey: '', from: 'a@example.test' }), /API key/);
 });
+
+// ---- v1.4: operational alert webhook --------------------------------------------------------
+import { createAlertWebhook } from './alert-webhook.js';
+import { createHmac as hmac } from 'node:crypto';
+
+test('alert webhook: HTTPS only, signed body, idempotency key, failures reported not thrown', async () => {
+  assert.throws(() => createAlertWebhook({ url: 'http://alerts.example.test/hook' }), /HTTPS/);
+  const calls = [];
+  const hook = createAlertWebhook({ url: 'https://alerts.example.test/hook', secret: 's3cret', now: () => 1_800_000_000_000, fetchImpl: async (url, init) => { calls.push({ url, ...init }); return { ok: true, status: 202 }; } });
+  assert.deepEqual(await hook.send({ type: 'alert.opened', text: 'x' }, 'org:key:opened'), { ok: true, status: 202 });
+  const { headers, body } = calls[0];
+  assert.equal(headers['idempotency-key'], 'org:key:opened');
+  assert.equal(headers['autonomix-signature'], `t=1800000000,v1=${hmac('sha256', 's3cret').update(`1800000000.${body}`).digest('hex')}`);
+  const failing = createAlertWebhook({ url: 'https://alerts.example.test/hook', fetchImpl: async () => ({ ok: false, status: 500 }) });
+  assert.deepEqual(await failing.send({}, 'k'), { ok: false, status: 500, error: 'HTTP 500' });
+  const down = createAlertWebhook({ url: 'https://alerts.example.test/hook', fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
+  assert.equal((await down.send({}, 'k')).ok, false);
+  assert.equal(createAlertWebhook({ url: 'https://alerts.example.test/hook' }).signed, false, 'a secret is optional (some chat webhooks carry it in the URL)');
+});

@@ -67,7 +67,7 @@ export default function Portal({ token }) {
       <span className="muted">Research report #{j.number} for {j.customer}</span>
     </header>
     <section className="portal-card" aria-labelledby="portal-title">
-      <p className="eyebrow-sm">{j.tier === 'brief' ? 'Brief' : j.tier === 'deep' ? 'Deep dive' : 'Standard'} report · {usd(j.price)}</p>
+      <p className="eyebrow-sm">{j.tier === 'brief' ? 'Brief' : j.tier === 'deep' ? 'Deep dive' : 'Standard'}{j.factCheck ? ' verified' : ''} report · {usd(j.price)}</p>
       <h1 id="portal-title">{j.question}</h1>
       <ol className="portal-steps" aria-label="Progress">{STEPS.map(([id, label], i) => <li key={id} className={i < step || (i === step && j.status === 'completed') ? 'done' : i === step && !closedBad ? 'current' : ''}>{label}</li>)}</ol>
       <p className={`portal-status ${closedBad ? 'bad' : ''}`} role="status">{STATUS_TEXT[j.status] || j.status}</p>
@@ -81,6 +81,7 @@ export default function Portal({ token }) {
     </section>
     {j.report && <section className="portal-card">
       {j.report.simulated && <p className="portal-note warn"><CircleAlert size={14} /> This is a simulated report from a sandbox. Its sources are placeholders.</p>}
+      {j.verified && <p className="portal-note"><CheckCircle2 size={14} /> Verified: {j.verified.claims} cited claims were each checked against the passages quoted from their sources ({j.verified.supported} supported{j.verified.unclear ? `, ${j.verified.unclear} unclear` : ''}).</p>}
       <p className="portal-note"><CheckCircle2 size={14} /> Passed {j.report.checksPassed} of {j.report.checks} automatic checks and a human review. Fingerprint <code>{j.report.fingerprint}</code>{j.delivery?.at ? ` · delivered ${time(j.delivery.at)}` : ''}.</p>
       <Report markdown={j.report.markdown} />
       {j.status === 'delivered' && (!disputing

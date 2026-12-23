@@ -9,7 +9,7 @@ import { hasRole } from '../core/permissions.js';
 import { runBenchmark } from '../core/evaluation.js';
 import { SCENARIOS } from '../core/market.js';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 const WEBHOOK_TOLERANCE_SEC = 300;
 const COOKIE = 'ax_session';
 
@@ -35,12 +35,13 @@ const csvCell = v => { const s = v === null || v === undefined ? '' : String(v);
 
 export function createApp({ store = createStore(':memory:'), runtime, serveStatic = false, log = () => {}, config = {} } = {}) {
   const rt = runtime || createRuntime({ store, log });
-  const cfg = { secureCookies: false, allowSignup: false, metricsToken: '', loginMax: 10, apiMax: 600, paymentWebhookSecret: '', ...config };
+  const cfg = { secureCookies: false, allowSignup: false, metricsToken: '', loginMax: 10, apiMax: 600, orderMax: 5, paymentWebhookSecret: '', ...config };
   const app = express();
   app.disable('x-powered-by');
   if (cfg.trustProxy) app.set('trust proxy', cfg.trustProxy);
   const loginLimit = rateLimiter({ windowMs: 60_000, max: cfg.loginMax });
   const apiLimit = rateLimiter({ windowMs: 60_000, max: cfg.apiMax });
+  const orderLimit = rateLimiter({ windowMs: 10 * 60_000, max: cfg.orderMax });
   const requestStats = { total: 0, errors: 0, byStatus: {} };
 
   // Request identity, structured logs and security headers.
@@ -166,6 +167,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
       job: { number: job.number, customer: job.customer, status: job.status, tier: job.brief.tier, question: job.brief.question, audience: job.brief.audience, sections: job.brief.sections,
         price: job.quote.price, createdAt: job.createdAt, payment: job.payment || null, delivery: job.delivery || null,
         report: visible && job.report?.markdown ? { markdown: job.report.markdown, simulated: !job.report.live, fingerprint: job.report.fingerprint, checksPassed: v ? v.checks.filter(c => c.passed).length : 0, checks: v ? v.checks.length : 0 } : null,
+        factCheck: Boolean(job.brief.factCheck), verified: visible && v?.factCheck ? { claims: v.factCheck.claims, supported: v.factCheck.supported, unclear: v.factCheck.unclear } : null,
         disputeReason: job.disputeReason || null, template: job.brief.template || 'report', retainer: job.retainer ? { number: job.retainer.number, issue: job.retainer.issue, of: job.retainer.of } : null },
     };
   }
@@ -187,6 +189,37 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
     store.dispatch(orgId, 'customerDispute', { jobId: job.id, reason: req.body?.reason }, customerActor(job));
     rt.flushSoon(orgId);
     res.json(portalView(orgId, store.raw(orgId).jobs.find(j => j.id === job.id)));
+  }));
+
+  // ---- public order page (token-authorised, rate-limited) -----------------------------
+  // A visitor sees the workspace's templates and list prices and can ask for a quote. A request prices,
+  // charges and emails nothing: an operator reviews it and creates the quote, which is what the customer pays.
+  function orderTarget(req) {
+    const [orgId, token] = String(req.params.link || '').split('.');
+    const notFound = () => Object.assign(new Error('This order page does not exist.'), { status: 404 });
+    if (!orgId || !token || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) throw notFound();
+    let state;
+    try { state = store.raw(orgId); } catch { throw notFound(); }
+    const saved = state.orderLink?.token;
+    if (!saved || saved.length !== token.length || !timingSafeEqual(Buffer.from(saved), Buffer.from(token))) throw notFound();
+    return { orgId, state };
+  }
+  function orderView(orgId, state) {
+    const v = store.get(orgId);
+    return { organization: store.org(orgId)?.name || 'Autonomix', accepting: Boolean(state.pilot?.publicOrders && state.pilot?.enabled), simulated: true,
+      templates: Object.entries(v.templates).map(([id, t]) => ({ id, label: t.label, description: t.description, sections: t.sections })),
+      tiers: Object.entries(v.tiers).map(([id, t]) => ({ id, label: t.label, listPrice: t.price, verifiedSurcharge: v.factCheck.surcharge[id], words: [t.minWords, t.maxWords], minSources: t.minSources, review: t.review, deliveryCycles: t.deliveryCycles })) };
+  }
+  app.get('/api/order/:link', wrap((req, res) => { const { orgId, state } = orderTarget(req); res.set('Cache-Control', 'no-store'); res.json(orderView(orgId, state)); }));
+  app.post('/api/order/:link', wrap((req, res) => {
+    const limited = orderLimit(req.ip);
+    if (!limited.allowed) return res.status(429).set('Retry-After', String(limited.retryAfter)).json({ error: 'Too many requests from this address. Please try again later.' });
+    const { orgId } = orderTarget(req);
+    const b = req.body || {};
+    const state = store.dispatch(orgId, 'submitInquiry', { customer: b.customer, email: b.email, question: b.question, tier: b.tier, template: b.template, factCheck: b.factCheck === true, scope: b.scope }, { kind: 'public', id: 'order-page', label: 'order page' });
+    const q = state.inquiries.find(x => x.id === state.lastInquiry);
+    log('info', 'order_request', { orgId, number: q.number });
+    res.status(201).json({ ok: true, number: q.number, message: 'Thank you. We will review your request and email you a quote with a payment link.' });
   }));
 
   // ---- payment provider webhook ------------------------------------------------------
@@ -223,7 +256,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   // Customer link tokens are shown to operators and owners only: a viewer must not be able to act as the customer.
   const linkFor = (req, j) => hasRole(req.principal.role, 'operator') && j.portal?.token ? `${org(req)}.${j.portal.token}` : null;
   const shapeJob = (req, j) => ({ ...j, portal: j.portal ? { createdAt: j.portal.createdAt, link: linkFor(req, j) } : null });
-  const slim = (req, state) => ({ ...state, jobs: state.jobs.map(j => { const out = shapeJob(req, j); return j.report ? { ...out, report: { ...j.report, markdown: undefined, hasText: Boolean(j.report.markdown) } } : out; }) });
+  const slim = (req, state) => ({ ...state, orderLink: state.orderLink && hasRole(req.principal.role, 'operator') ? { link: `${org(req)}.${state.orderLink.token}`, createdAt: state.orderLink.createdAt } : null, jobs: state.jobs.map(j => { const out = shapeJob(req, j); return j.report ? { ...out, report: { ...j.report, markdown: undefined, hasText: Boolean(j.report.markdown) } } : out; }) });
   const view = req => slim(req, store.get(org(req)));
   const jobFull = req => { const job = store.get(org(req)).jobs.find(j => j.id === req.params.id); if (!job) throw Object.assign(new Error('Job not found.'), { status: 404 }); return shapeJob(req, job); };
   // Job events can queue customer messages; they are sent in the background right after the response.
@@ -275,6 +308,8 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
       ['twofactor', 'Every owner protects sign-in with two-factor', store.ownersWithTwoFactor(org(req)) > 0 && store.listUsers(org(req)).filter(u => u.role === 'owner' && !u.disabled).every(u => u.twoFactor), 'Settings → Two-factor sign-in.'],
       ['email', 'Customer emails sent through a real email service', Boolean(rt.mail.live) && v.pilot.notifyCustomers === true, rt.mail.live ? 'Pilot policy → Email customers automatically.' : 'Set AUTONOMIX_EMAIL_API_URL, AUTONOMIX_EMAIL_API_KEY, AUTONOMIX_EMAIL_FROM and AUTONOMIX_PUBLIC_URL on the host, then turn customer emails on in the pilot policy.'],
       ['agent', 'Assigned agent meets the pilot tier', Boolean(agent) && agent.tier >= v.pilot.minTier, 'Earn and sign an autonomy grant, or adjust the pilot minimum tier.'],
+      ['alerts', 'Operational alerts reach an outside channel', rt.alerting.configured, 'Set AUTONOMIX_ALERT_WEBHOOK_URL (and AUTONOMIX_ALERT_WEBHOOK_SECRET) so alerts and checkpoints leave this server.'],
+      ['checkpoints', 'Audit checkpoints signed with a key outside the database', Boolean(rt.signing), 'Generate a key with npm run checkpoint:keygen and set AUTONOMIX_CHECKPOINT_KEY.'],
       ['firstLive', 'First live job accepted by a customer', v.jobs.some(j => j.status === 'completed' && j.report?.live), 'Run one Brief job end to end with the live writer.'],
     ].map(([id, label, done, how]) => ({ id, label, done, how }));
     return { items, done: items.filter(i => i.done).length, total: items.length };
@@ -305,6 +340,12 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   // Customer messages: sent automatically; operators settle unknown outcomes and retry failures.
   app.post('/api/messages/send', need('operator'), wrap(async (req, res) => { await rt.flushOutbox(org(req), actor(req)); res.json(view(req)); }));
   app.post('/api/messages/:id/resolve', ...act('operator', 'resolveMessage', req => ({ ...req.body, messageId: req.params.id })));
+  // Public order page: the owner creates, rotates or removes its link; operators quote or decline requests.
+  app.post('/api/pilot/order-link', ...act('owner', 'setOrderLink', req => ({ token: req.body?.remove === true ? null : randomBytes(24).toString('base64url') })));
+  app.post('/api/inquiries/:id/quote', ...act('operator', 'quoteInquiry', req => ({ inquiryId: req.params.id, portalToken: randomBytes(24).toString('base64url') })));
+  app.post('/api/inquiries/:id/decline', ...act('operator', 'declineInquiry', req => ({ ...req.body, inquiryId: req.params.id })));
+  // Operational alerts: the current list is computed from the workspace; the log shows history and delivery.
+  app.get('/api/alerts', need('viewer'), (req, res) => res.json({ current: store.get(org(req)).alerts, history: store.alertHistory(org(req)), delivery: rt.alerting }));
   app.post('/api/intents/:id/resolve', ...act('owner', 'resolveUnknown', req => ({ ...req.body, intentId: req.params.id })));
 
   app.post('/api/benchmarks', need('operator'), wrap((req, res) => {
@@ -323,7 +364,10 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   });
   app.get('/api/audit', need('auditor'), (req, res) => res.json(store.audit(org(req), page(req))));
   app.get('/api/audit/verify', need('auditor'), (req, res) => res.json(store.verify(org(req))));
-  app.get('/api/audit/export.json', need('auditor'), (req, res) => res.attachment('autonomix-evidence.json').json({ exportedAt: new Date().toISOString(), version: VERSION, verification: store.verify(org(req)), audit: store.auditAll(org(req)), journal: store.journalAll(org(req)) }));
+  app.get('/api/audit/export.json', need('auditor'), (req, res) => res.attachment('autonomix-evidence.json').json({ exportedAt: new Date().toISOString(), version: VERSION, verification: store.verify(org(req)), checkpoints: store.checkpoints(org(req), 500), publicKey: rt.signing?.publicKey || null, audit: store.auditAll(org(req)), journal: store.journalAll(org(req)) }));
+  // Signed checkpoints: heads of both chains, signed with a key the database never holds. Keep or publish them elsewhere.
+  app.get('/api/checkpoints', need('auditor'), (req, res) => res.json({ checkpoints: store.checkpoints(org(req)), signing: rt.signing, publishing: rt.alerting }));
+  app.post('/api/checkpoints', need('owner'), wrap(async (req, res) => { const created = await rt.checkpoint(org(req), { force: true }); res.status(201).json({ checkpoint: created, checkpoints: store.checkpoints(org(req)), signing: rt.signing, publishing: rt.alerting }); }));
 
   // ---- administration ------------------------------------------------------------
   app.get('/api/users', need('owner'), (req, res) => res.json(store.listUsers(org(req))));

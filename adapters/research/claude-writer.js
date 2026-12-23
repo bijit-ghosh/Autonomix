@@ -4,7 +4,7 @@
 // Every call spends real money on the operator's API account; the engine has already reserved the
 // worst case before this runs, and settles the metered cost this adapter reports afterwards.
 import Anthropic from '@anthropic-ai/sdk';
-import { meteredCost, DEFAULT_RATES } from '../../core/research.js';
+import { meteredCost, extractClaims, parseReport, normalizeUrl, FACT_CHECK, VERDICTS, DEFAULT_RATES } from '../../core/research.js';
 
 export const DEFAULT_RESEARCH_MODEL = 'claude-opus-5-5';
 // The fallback runs only when the primary model declines on policy grounds. It is named explicitly
@@ -20,6 +20,30 @@ Research the question with the web_search tool before writing. Then write the re
 Stay within the word range for the body (the Sources list does not count). Say plainly where evidence is thin, conflicting or dated.
 Never promise outcomes: do not write "guaranteed", "risk-free", "proven to", "100% accurate" or similar certainty claims.
 Return only the report.`;
+
+// The checker sees only each claim and the passages quoted from the sources it cites, not the writer's
+// reasoning or the open web: it judges whether the quoted evidence backs the claim as written.
+const CHECK_PROMPT = `You are an independent fact checker for a paid research report.
+For each claim you receive the passages that were quoted from the sources the claim cites.
+Judge only whether those passages support the claim as written:
+- "supported": the passages state or directly imply the claim, including any figures, dates and named entities.
+- "unsupported": the passages contradict the claim, or the claim adds figures, dates, entities or certainty the passages do not contain.
+- "unclear": the passages are related but too thin to decide.
+Return one verdict for every claim id, with a short note for any verdict other than "supported".`;
+
+const VERDICT_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['verdicts'],
+  properties: { verdicts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'verdict', 'note'],
+    properties: { id: { type: 'string' }, verdict: { type: 'string', enum: [...VERDICTS] }, note: { type: 'string' } } } } },
+};
+
+/** The checking request's input: each claim with the passages quoted from the sources it cites. */
+export function factCheckInput(report, evidence) {
+  const sources = new Map(parseReport(report).sources.map(s => [s.n, normalizeUrl(s.url)]));
+  const quotes = new Map();
+  for (const e of evidence) { const k = normalizeUrl(e.url); if (!quotes.has(k)) quotes.set(k, []); if (quotes.get(k).length < 6) quotes.get(k).push(e.quote); }
+  return extractClaims(report).map(c => ({ id: c.id, claim: c.text, evidence: c.cites.flatMap(n => (quotes.get(sources.get(n)) || []).map(q => `[${n}] ${q}`)) }));
+}
 
 function briefMessage(task) {
   const b = task.brief;
@@ -66,7 +90,7 @@ function collectSources(message, into, evidence) {
 
 const reportText = message => (message.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
 
-export function createClaudeWriterAdapter({ client = new Anthropic(), model = DEFAULT_RESEARCH_MODEL, fallbackModel = DEFAULT_FALLBACK_MODEL, effort = 'high', timeoutMs = 15 * 60_000, maxResumes = 3 } = {}) {
+export function createClaudeWriterAdapter({ client = new Anthropic(), model = DEFAULT_RESEARCH_MODEL, fallbackModel = DEFAULT_FALLBACK_MODEL, checkerModel = model, effort = 'high', timeoutMs = 15 * 60_000, maxResumes = 3 } = {}) {
   // The provider has no lookup by our idempotency key. Results are deduplicated in-process here, and the
   // runtime saves every finished result to the database before recording it, so a restart after a call
   // finished recovers it. A call still running when the process stopped stays unknown until resolved by hand.
@@ -114,12 +138,50 @@ export function createClaudeWriterAdapter({ client = new Anthropic(), model = DE
       if (error instanceof Anthropic.AnthropicError && usage.requests === 0) return { outcome: 'rejected', actualCost: 0, note: `Provider client not usable: ${error.message}`.slice(0, 300), usage };
       throw error;
     }
-    const base = { actualCost: cost(), usage, model: finalMessage?.model || model, retrievedUrls: [...urls], evidence, providerRef: `claude-writer:${intent.id}` };
-    if (!finalMessage) return { outcome: 'rejected', note: 'Request budget exhausted before the provider answered.', ...base };
-    if (finalMessage.stop_reason === 'refusal') return { outcome: 'rejected', note: `Provider declined the brief (${finalMessage.stop_details?.category || 'no category'}).`, ...base };
-    if (finalMessage.stop_reason === 'max_tokens') return { outcome: 'rejected', note: 'Report was cut off at the output limit.', ...base };
-    if (finalMessage.stop_reason === 'pause_turn') return { outcome: 'rejected', note: 'Research did not finish within the allowed requests.', ...base };
-    return { outcome: 'succeeded', report: reportText(finalMessage), ...base };
+    const base = () => ({ actualCost: cost(), usage, model: finalMessage?.model || model, retrievedUrls: [...urls], evidence, providerRef: `claude-writer:${intent.id}` });
+    if (!finalMessage) return { outcome: 'rejected', note: 'Request budget exhausted before the provider answered.', ...base() };
+    if (finalMessage.stop_reason === 'refusal') return { outcome: 'rejected', note: `Provider declined the brief (${finalMessage.stop_details?.category || 'no category'}).`, ...base() };
+    if (finalMessage.stop_reason === 'max_tokens') return { outcome: 'rejected', note: 'Report was cut off at the output limit.', ...base() };
+    if (finalMessage.stop_reason === 'pause_turn') return { outcome: 'rejected', note: 'Research did not finish within the allowed requests.', ...base() };
+    const report = reportText(finalMessage);
+    if (!task.brief.factCheck) return { outcome: 'succeeded', report, ...base() };
+    try {
+      return { outcome: 'succeeded', report, factCheck: await checkClaims(report, evidence, rates, usage), ...base() };
+    } catch (error) {
+      // The report was produced and billed; a checking request that may have been billed too makes the whole outcome unknown.
+      if (error instanceof Anthropic.APIConnectionError || (error instanceof Anthropic.APIError && (error.status === undefined || error.status >= 500))) {
+        return { outcome: 'unknown', note: `Fact check interrupted: ${error.message}`.slice(0, 300), usage };
+      }
+      if (error instanceof Anthropic.APIError) return { outcome: 'succeeded', report, factCheck: { checker: checkerModel, verdicts: [], error: `Checker refused the request (HTTP ${error.status}).` }, ...base() };
+      throw error;
+    }
+  }
+
+  /** One checking request: a verdict per cited claim, as structured output. Its usage is metered with the report's. */
+  async function checkClaims(report, evidence, rates, usage) {
+    const claims = factCheckInput(report, evidence);
+    if (!claims.length) return { checker: checkerModel, verdicts: [], error: 'The report has no cited claims.' };
+    if (claims.length > FACT_CHECK.maxClaims) return { checker: checkerModel, verdicts: [], error: `Too many claims to check (${claims.length}).` };
+    const stream = client.beta.messages.stream({
+      model: checkerModel,
+      max_tokens: rates.maxOutputTokens,
+      system: CHECK_PROMPT,
+      messages: [{ role: 'user', content: JSON.stringify({ claims }) }],
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: VERDICT_SCHEMA } },
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: [{ model: fallbackModel }],
+    });
+    const message = await stream.finalMessage();
+    addUsage(usage, message);
+    const checker = message.model || checkerModel;
+    if (message.stop_reason !== 'end_turn') return { checker, verdicts: [], error: `Checker stopped early (${message.stop_reason}).` };
+    try {
+      const parsed = JSON.parse(reportText(message));
+      const verdicts = (Array.isArray(parsed?.verdicts) ? parsed.verdicts : []).filter(v => v && typeof v.id === 'string' && VERDICTS.includes(v.verdict))
+        .slice(0, FACT_CHECK.maxClaims + 50).map(v => ({ id: v.id.slice(0, 10), verdict: v.verdict, note: typeof v.note === 'string' ? v.note.slice(0, 200) : '' }));
+      return { checker, verdicts };
+    } catch { return { checker, verdicts: [], error: 'Checker returned unreadable output.' }; }
   }
 
   return {
@@ -127,6 +189,7 @@ export function createClaudeWriterAdapter({ client = new Anthropic(), model = DE
     live: true,
     timeoutMs,
     model,
+    checkerModel,
     async execute(intent) {
       if (!results.has(intent.id)) {
         results.set(intent.id, run(intent));

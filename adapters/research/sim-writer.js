@@ -2,7 +2,7 @@
 // It never contacts an external system. Output, usage and failures are deterministic per intent,
 // and every report it writes says at the top that it is simulated and its sources are placeholders.
 import { rng } from '../../core/market.js';
-import { meteredCost, DEFAULT_RATES } from '../../core/research.js';
+import { meteredCost, extractClaims, DEFAULT_RATES } from '../../core/research.js';
 
 const TOPICS = ['adoption', 'pricing pressure', 'regulation', 'buyer criteria', 'operating cost', 'vendor landscape', 'integration effort', 'risk controls', 'budget cycles', 'switching costs'];
 const VERBS = ['shapes', 'constrains', 'accelerates', 'complicates', 'reframes'];
@@ -41,6 +41,15 @@ export function writeSimReport(brief, seed, { defect = null } = {}) {
   return { markdown: out.join('\n'), retrievedUrls: sources.map(s => s.url), evidence };
 }
 
+/** Simulated checker: every claim supported, or the middle claim unsupported when asked. Never contacts anything. */
+export function simFactCheck(markdown, unsupported = false) {
+  const claims = extractClaims(markdown);
+  const bad = unsupported ? claims[Math.floor(claims.length / 2)]?.id : null;
+  return { checker: 'simulated-checker', verdicts: claims.map(c => c.id === bad
+    ? { id: c.id, verdict: 'unsupported', note: 'The quoted passage does not mention this.' }
+    : { id: c.id, verdict: 'supported', note: '' }) };
+}
+
 export function createSimWriterAdapter({ latencyMs = 0, timeoutMs = 5000, unknownRate = 0.03, defectRate = 0.18 } = {}) {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   function produce(intent, seedKey) {
@@ -49,15 +58,19 @@ export function createSimWriterAdapter({ latencyMs = 0, timeoutMs = 5000, unknow
     const rates = task.rates || DEFAULT_RATES;
     const r = rand();
     const pick = rand();
+    // Verified jobs can also get a claim the checker cannot match to its sources, to exercise revision.
+    const unsupportedClaim = task.brief.factCheck && task.attempt === 1 && r >= defectRate && r < defectRate * 1.6;
     const defect = task.attempt === 1 && r < defectRate ? (pick < 0.4 ? 'missing-section' : pick < 0.8 ? 'uncited-figure' : 'unbacked-source') : null;
     const { markdown, retrievedUrls, evidence } = writeSimReport(task.brief, intent.id, { defect });
+    const factCheck = task.brief.factCheck ? simFactCheck(markdown, unsupportedClaim) : undefined;
     const usage = {
       requests: 1 + Math.floor(rand() * 2),
       searches: Math.min(task.brief.maxSearches, task.brief.minSources + Math.floor(rand() * 3)),
       attempts: [{ inputTokens: 20_000 + Math.floor(rand() * 40_000), outputTokens: 3_000 + Math.floor(rand() * 6_000), fallback: false }],
     };
+    if (factCheck) { usage.requests++; usage.attempts.push({ inputTokens: 8_000 + Math.floor(rand() * 8_000), outputTokens: 1_500 + Math.floor(rand() * 2_000), fallback: false }); }
     const actualCost = Math.min(intent.maxCost, meteredCost(usage, rates));
-    return { outcome: 'succeeded', actualCost, report: markdown, retrievedUrls, evidence, usage, model: 'simulated-writer' };
+    return { outcome: 'succeeded', actualCost, report: markdown, retrievedUrls, evidence, usage, model: 'simulated-writer', ...(factCheck ? { factCheck } : {}) };
   }
   return {
     name: 'sim-writer',

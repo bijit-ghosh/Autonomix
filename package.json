@@ -1,6 +1,6 @@
 {
   "name": "autonomix",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +12,9 @@
     "start": "NODE_ENV=production node --disable-warning=ExperimentalWarning server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test server/*.test.js core/*.test.js adapters/*/*.test.js",
     "test:e2e": "playwright test",
-    "check": "npm test && npm run build && npm run test:e2e"
+    "check": "npm test && npm run build && npm run test:e2e",
+    "checkpoint:keygen": "node scripts/checkpoint-keygen.mjs",
+    "evidence:verify": "node scripts/verify-evidence.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",

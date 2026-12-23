@@ -11,7 +11,7 @@ A hosted, multi-user simulation platform for economically accountable agents: au
 - [x] Rate limits, HttpOnly SameSite=Strict sessions, same-origin write checks, CSP and security headers, structured logs with request IDs
 - [x] Container image, health/readiness checks, metrics, graceful shutdown, interrupted-write recovery
 - [x] Unit, API, browser, mobile, tamper, recovery and tenant-isolation tests; dependency audit and container build in CI
-- [ ] Organization-specific: TLS termination, alert routing, incident runbook owners, external anchoring of head hashes
+- [ ] Organization-specific: TLS termination, incident runbook owners; point the alert webhook at your incident channel and hold the checkpoint signing key outside the host (both implemented in v1.4, configuration needed)
 
 ## Before connecting real workloads or funds — open (non-code decisions included)
 

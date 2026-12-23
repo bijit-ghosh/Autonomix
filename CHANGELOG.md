@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.4.0 — 2026-12-23
+
+Makes the research pilot easier to trust and easier to buy from: an optional fact check that customers pay for, a public order page, alerts that leave the console, and signed audit checkpoints that a rewritten history cannot fake. Everything stays simulated by default. Each outside connection (alert webhook, signing key, checker model) is off until a server setting turns it on.
+
+### Verified reports
+- New **Verified** option on jobs, retainers and order requests, with a surcharge per tier (Brief +$20, Standard +$50, Deep dive +$100). The worst-case quote includes the extra checker request, so the margin floor still holds.
+- A separate checker pass judges each cited sentence (up to 300) against only the passages quoted from its sources: supported, unsupported or unclear. A new automatic check passes only if every claim was checked, none is unsupported and no more than 10% are unclear. Otherwise the report goes back for revision, with the unsupported claims in the note.
+- Live writer: one extra request with a fixed JSON schema and no tools (`AUTONOMIX_CHECKER_MODEL` can choose the model). A dropped connection is an *unknown* outcome, reconciled like any paid call. A refusal fails the check. Tested with a stand-in API client only.
+- The job page shows the fact-check summary and any unsupported claims; the customer page shows how many claims were checked.
+
+### Public order page
+- `/order/<link>`: visitors pick a template, tier and Verified, ask a question and leave an email. Each submission becomes an **order request**: nothing is priced, charged or emailed until an operator quotes it (as an ordinary job with its own customer link) or declines it.
+- Owner-controlled link (create, replace, remove) plus a *Public order page* switch in the pilot policy. Per-IP rate limit (`AUTONOMIX_ORDER_RATE`), at most 25 waiting requests, repeat requests refused, links compared in constant time.
+
+### Alerts
+- Computed from the workspace, never ticked by hand: ledger out of balance, emergency stop, unknown outcomes, pilot budget overrun or at 80%, restricted or frozen agents, customer emails needing a decision, reviews waiting over 24 hours, blocked retainer issues and waiting order requests. They clear by themselves.
+- Shown on Overview. With `AUTONOMIX_ALERT_WEBHOOK_URL`, opened and cleared alerts are posted (HTTPS only) with an idempotency key and, with a secret set, an HMAC signature. Failed sends are retried and logged.
+
+### Signed audit checkpoints
+- Daily checkpoints of both chain heads and a balance hash, each linked to the previous one and stored append-only. They are signed with an Ed25519 key from `AUTONOMIX_CHECKPOINT_KEY` (made by `npm run checkpoint:keygen`; never stored in the database) and posted to the alert webhook. Owners can write one on demand.
+- Evidence exports include checkpoints and the public key. `npm run evidence:verify -- evidence.json key.pem` checks an export offline and catches a history rebuilt from scratch (tested with a forged export).
+
+### Product
+- Go-live checklist: 10 items (adds external alerts and signed checkpoints).
+- Database migration v4 (checkpoints, checkpoint publications, alert log); a v1.3 database upgrades in place (tested).
+- 21 new unit/API tests (121 in all) and a browser test for the order page, Verified reports and checkpoints (15 in all).
+
 ## 1.3.0 — 2026-12-22
 
 Adds the features most likely to grow revenue from the research pilot: repeatable products, recurring revenue, automatic customer communication and the numbers to price by. Everything stays simulated by default; real email needs server settings plus an owner's opt-in.

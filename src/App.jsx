@@ -3,11 +3,14 @@ import { LoaderCircle, Zap, ShieldCheck } from 'lucide-react';
 import { api } from './api.js';
 import Workspace from './Workspace.jsx';
 import Portal from './portal.jsx';
+import Order from './order.jsx';
 
 export default function App() {
   // Customer links are public pages for one job; they never load the operator console.
   const portal = window.location.pathname.match(/^\/portal\/([A-Za-z0-9._-]+)$/);
   if (portal) return <Portal token={portal[1]} />;
+  const order = window.location.pathname.match(/^\/order\/([A-Za-z0-9._-]+)$/);
+  if (order) return <Order link={order[1]} />;
   return <Console />;
 }
 

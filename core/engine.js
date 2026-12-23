@@ -6,7 +6,8 @@ import { SCENARIOS, DEFAULT_PARAMS, DEFAULT_BREAKER, profileFor, quoteTask, next
 import { evaluateCandidate } from './evaluation.js';
 import { evaluateAutonomy } from './autonomy.js';
 import { authorizeAction } from './permissions.js';
-import { validateBrief, validateRates, quoteResearch, verifyReport, fingerprint, DEFAULT_RATES, DEFAULT_REVIEW_COSTS, REPORT_TIERS, TEMPLATES } from './research.js';
+import { validateBrief, validateRates, quoteResearch, verifyReport, fingerprint, DEFAULT_RATES, DEFAULT_REVIEW_COSTS, REPORT_TIERS, TEMPLATES, FACT_CHECK, VERDICTS } from './research.js';
+import { alertsFor } from './alerts.js';
 import { buildMessage, checkMessage, validEmail, MAX_MESSAGES_PER_JOB } from './notify.js';
 
 export { SCENARIOS };
@@ -50,7 +51,8 @@ export const DEFAULT_PILOT = Object.freeze({
 const TOKEN = /^[A-Za-z0-9_-]{32,128}$/;
 const JOB_OPEN = new Set(['quoted', 'funded', 'producing', 'needs_revision', 'in_review', 'delivered']);
 
-const TAIL = { events: 200, journal: 300, closedIntents: 150, jobs: 100, jobReports: 30, outbox: 200, retainers: 50 };
+const TAIL = { events: 200, journal: 300, closedIntents: 150, jobs: 100, jobReports: 30, outbox: 200, retainers: 50, inquiries: 100 };
+const MAX_NEW_INQUIRIES = 25;
 const CADENCES = Object.freeze({ weekly: { label: 'Weekly', perMonth: 52 / 12 }, monthly: { label: 'Monthly', perMonth: 1 } });
 const MESSAGE_OPEN = new Set(['pending', 'sending', 'unknown']);
 const INTENT_OPEN = new Set(['reserved', 'dispatched', 'unknown']);
@@ -545,7 +547,7 @@ export function createEngine({ now, id }) {
     pilotSettings(s, ctx, p) {
       const next = { ...s.pilot };
       const bool = (k, label) => { if (p[k] !== undefined) { if (typeof p[k] !== 'boolean') throw new DomainError(`${label} must be true or false.`); next[k] = p[k]; } };
-      bool('enabled', 'Pilot enabled'); bool('requireReview', 'Human review'); bool('liveProviderAllowed', 'Live provider permission'); bool('notifyCustomers', 'Customer emails');
+      bool('enabled', 'Pilot enabled'); bool('requireReview', 'Human review'); bool('liveProviderAllowed', 'Live provider permission'); bool('notifyCustomers', 'Customer emails'); bool('publicOrders', 'Public order page');
       if (p.agentId !== undefined) next.agentId = agentOf(s, p.agentId).id;
       if (p.minTier !== undefined) next.minTier = intIn(p.minTier, 'Minimum tier', 0, 3);
       if (p.maxJobCost !== undefined) next.maxJobCost = money(p.maxJobCost, 'Per-job cost cap', 1);
@@ -562,6 +564,7 @@ export function createEngine({ now, id }) {
       if (p.minMargin !== undefined) next.minMargin = intIn(p.minMargin, 'Minimum worst-case margin (%)', 0, 90);
       if (p.rates !== undefined) { try { next.rates = validateRates({ ...next.rates, ...p.rates }); } catch (e) { throw new DomainError(e.message); } next.ratesReviewedAt = now(); }
       if (next.totalBudget < pilotCommitted(s)) throw new DomainError('Pilot budget cannot be set below what is already committed.', 409);
+      if (p.enabled === true) { delete next.pausedReason; delete next.pausedAt; }
       s.pilot = next;
       event(s, ctx, 'policy', `Research pilot policy updated by owner${p.liveProviderAllowed === true ? ' (live provider permitted)' : p.liveProviderAllowed === false ? ' (live provider disabled)' : ''}.`, { pilot: { ...next, rates: undefined } });
     },
@@ -738,6 +741,44 @@ export function createEngine({ now, id }) {
       event(s, ctx, 'reconciliation', `Message to ${m.to} for job #${m.jobNumber}: ${p.outcome === 'sent' ? 'confirmed as sent' : p.outcome === 'resend' ? 'queued to send again' : 'dropped'} by ${ctx.actorLabel}.`, { messageId: m.id });
     },
 
+    // ---- public order page: requests from prospective customers --------------------
+    /** Owner sets (or removes, with token null) the secret that forms the public order link. */
+    setOrderLink(s, ctx, p) {
+      if (p.token === null) { s.orderLink = null; event(s, ctx, 'policy', `Public order link removed by ${ctx.actorLabel}.`); return; }
+      if (typeof p.token !== 'string' || !TOKEN.test(p.token)) throw new DomainError('Order link token is malformed.');
+      const rotated = Boolean(s.orderLink);
+      s.orderLink = { token: p.token, createdAt: now() };
+      event(s, ctx, 'policy', `Public order link ${rotated ? 'replaced; the old link no longer works' : 'created'} by ${ctx.actorLabel}.`);
+    },
+    /** A prospective customer asks for a quote. Nothing is priced, charged or emailed until an operator quotes it. */
+    submitInquiry(s, ctx, p) {
+      if (!s.pilot.publicOrders || !s.orderLink || !s.pilot.enabled) throw new DomainError('This order page is not taking requests right now.', 423);
+      const customer = text(p.customer, 'Name or company', 80);
+      const email = emailOf(p.email);
+      if (!email) throw new DomainError('An email address is required so we can send your quote.');
+      let brief;
+      try { brief = validateBrief({ question: p.question, tier: p.tier, template: p.template, factCheck: p.factCheck, scope: p.scope === '' ? undefined : p.scope }); } catch (e) { throw new DomainError(e.message); }
+      const waiting = s.inquiries.filter(q => q.status === 'new');
+      if (waiting.length >= MAX_NEW_INQUIRIES) throw new DomainError('We are not taking more requests right now. Please try again later.', 429);
+      if (waiting.some(q => q.email.toLowerCase() === email.toLowerCase() && q.brief.question === brief.question)) throw new DomainError('We already have this request and will reply by email.', 409);
+      s.inquirySeq = (s.inquirySeq || 0) + 1;
+      const inquiry = { id: id(), number: s.inquirySeq, customer, email, brief, status: 'new', jobId: null, declineReason: null, createdAt: now(), updatedAt: now() };
+      s.inquiries.unshift(inquiry);
+      if (s.inquiries.length > TAIL.inquiries) { const keep = s.inquiries.filter(q => q.status === 'new'); const rest = s.inquiries.filter(q => q.status !== 'new').slice(0, Math.max(0, TAIL.inquiries - keep.length)); const ids = new Set([...keep, ...rest].map(q => q.id)); s.inquiries = s.inquiries.filter(q => ids.has(q.id)); }
+      event(s, ctx, 'pilot', `Order request Q${inquiry.number} from ${customer}: ${REPORT_TIERS[brief.tier].label}${brief.factCheck ? ' (verified)' : ''}, ${TEMPLATES[brief.template].label}.`, { inquiryId: inquiry.id });
+      s.lastInquiry = inquiry.id;
+    },
+    quoteInquiry(s, ctx, p) {
+      const q = inquiryOf(s, p.inquiryId);
+      const job = makeJob(s, ctx, { customer: q.customer, customerEmail: q.email, brief: q.brief, portalToken: p.portalToken }, { inquiry: q.number });
+      q.status = 'quoted'; q.jobId = job.id; q.updatedAt = now();
+      s.lastJob = job.id;
+    },
+    declineInquiry(s, ctx, p) {
+      const q = inquiryOf(s, p.inquiryId);
+      q.status = 'declined'; q.declineReason = text(p.reason, 'Reason', 200); q.updatedAt = now();
+      event(s, ctx, 'pilot', `Order request Q${q.number} (${q.customer}) declined by ${ctx.actorLabel}: ${q.declineReason}.`, { inquiryId: q.id });
+    },
     resolveUnknown(s, ctx, p) {
       const intent = s.intents.find(i => i.id === p.intentId);
       if (!intent) throw new DomainError('Intent not found.', 404);
@@ -783,7 +824,7 @@ export function createEngine({ now, id }) {
     return quote;
   }
   /** Creates a quoted job. Every check runs before anything changes, so a refusal leaves no trace. */
-  function makeJob(s, ctx, p, { discount = 0, retainer = null } = {}) {
+  function makeJob(s, ctx, p, { discount = 0, retainer = null, inquiry = null } = {}) {
     if (!s.pilot.enabled) throw new DomainError('The research pilot is paused.', 423);
     const customer = text(p.customer, 'Customer', 80);
     let brief;
@@ -797,13 +838,13 @@ export function createEngine({ now, id }) {
     if (p.portalToken !== undefined && (typeof p.portalToken !== 'string' || !TOKEN.test(p.portalToken))) throw new DomainError('Customer link token is malformed.');
     s.jobSeq = (s.jobSeq || 0) + 1;
     const job = { id: id(), number: s.jobSeq, customer, customerEmail, brief, quote, status: 'quoted', agentId: a.id, agentName: a.name, attempts: 0, cost: 0, revenue: 0, refund: 0, intentIds: [], report: null, history: [], createdAt: now(), updatedAt: now(),
-      portal: p.portalToken ? { token: p.portalToken, createdAt: now() } : null, payment: { status: 'awaiting' }, ...(retainer ? { retainer } : {}) };
+      portal: p.portalToken ? { token: p.portalToken, createdAt: now() } : null, payment: { status: 'awaiting' }, ...(retainer ? { retainer } : {}), ...(inquiry ? { inquiry } : {}) };
     s.jobs.unshift(job);
     const closedJobs = s.jobs.filter(j => !JOB_OPEN.has(j.status));
     for (const old of closedJobs.slice(TAIL.jobReports)) if (old.report?.markdown) old.report = { ...old.report, markdown: null, archived: true };
     const excess = s.jobs.length - TAIL.jobs;
     if (excess > 0) { const drop = new Set(closedJobs.slice(-excess).map(j => j.id)); s.jobs = s.jobs.filter(j => !drop.has(j.id)); }
-    jobStatus(s, ctx, job, 'quoted', `Quoted ${(quote.price / 100).toFixed(2)} USD${discount ? ` after a ${discount}% retainer discount` : ''}; worst-case cost ${(quote.maxCost / 100).toFixed(2)} USD${retainer ? `; retainer R${retainer.number} issue ${retainer.issue} of ${retainer.of}` : ''}`);
+    jobStatus(s, ctx, job, 'quoted', `Quoted ${(quote.price / 100).toFixed(2)} USD${brief.factCheck ? ' (verified: claim-level fact check)' : ''}${inquiry ? ` from order request Q${inquiry}` : ''}${discount ? ` after a ${discount}% retainer discount` : ''}; worst-case cost ${(quote.maxCost / 100).toFixed(2)} USD${retainer ? `; retainer R${retainer.number} issue ${retainer.issue} of ${retainer.of}` : ''}`);
     notify(s, ctx, job, 'quote');
     return job;
   }
@@ -822,6 +863,12 @@ export function createEngine({ now, id }) {
     if (!r) throw new DomainError('Retainer not found.', 404);
     if (!allowed.includes(r.status)) throw new DomainError(`Retainer R${r.number} is ${r.status}; this step needs it to be ${allowed.join(' or ')}.`, 409);
     return r;
+  }
+  function inquiryOf(s, inquiryId) {
+    const q = s.inquiries.find(x => x.id === inquiryId);
+    if (!q) throw new DomainError('Order request not found.', 404);
+    if (q.status !== 'new') throw new DomainError(`Order request Q${q.number} is already ${q.status}.`, 409);
+    return q;
   }
   function messageOf(s, messageId, allowed) {
     const m = s.outbox.find(x => x.id === messageId);
@@ -867,6 +914,9 @@ export function createEngine({ now, id }) {
     if (!s.jobs) s.jobs = [];
     if (!s.retainers) s.retainers = [];
     if (!s.outbox) s.outbox = [];
+    if (!s.inquiries) s.inquiries = [];
+    if (s.orderLink === undefined) s.orderLink = null;
+    if (s.pilot.publicOrders === undefined) s.pilot = { ...s.pilot, publicOrders: false };
     if (s.pilot.notifyCustomers === undefined) s.pilot = { ...s.pilot, notifyCustomers: false };
     if (s.pilotSpent === undefined) s.pilotSpent = 0;
   }
@@ -951,7 +1001,7 @@ export function createEngine({ now, id }) {
       post(s, ctx, { kind: 'overrun', agentId: a.id, ref: intent.id, memo: `Job #${job.number}: usage exceeded the reservation by ${overrun}; paid from ${fromTreasury ? 'agent cash and treasury' : 'agent cash'}`, lines: [
         { account: ACCOUNTS.compute(a.id), amount: overrun }, { account: ACCOUNTS.cash(a.id), amount: -fromAgent }, { account: ACCOUNTS.treasury, amount: -fromTreasury },
       ] });
-      s.pilot = { ...s.pilot, enabled: false };
+      s.pilot = { ...s.pilot, enabled: false, pausedReason: 'overrun', pausedAt: now() };
       event(s, ctx, 'policy', `RESEARCH PILOT PAUSED: job #${job.number} used ${(actualCost / 100).toFixed(2)} USD against a ${(intent.maxCost / 100).toFixed(2)} USD reservation. Review the rate sheet before re-enabling.`, { jobId: job.id });
     }
     job.cost += actualCost; s.pilotSpent += actualCost; a.costs += actualCost;
@@ -966,10 +1016,16 @@ export function createEngine({ now, id }) {
     }
     const retrievedUrls = Array.isArray(result.retrievedUrls) ? result.retrievedUrls.filter(u => typeof u === 'string').slice(0, 500) : [];
     const evidence = Array.isArray(result.evidence) ? result.evidence.filter(e => e && typeof e.url === 'string' && typeof e.quote === 'string').slice(0, 500).map(e => ({ url: e.url.slice(0, 500), quote: e.quote.slice(0, 600) })) : [];
-    const verification = verifyReport(job.brief, markdown, { retrievedUrls, simulated: !intent.live, evidence });
+    // A checker's verdicts are data from an adapter: only well-formed entries are kept.
+    const factCheck = result.factCheck && typeof result.factCheck === 'object' ? {
+      checker: typeof result.factCheck.checker === 'string' ? result.factCheck.checker.slice(0, 60) : null,
+      error: typeof result.factCheck.error === 'string' ? result.factCheck.error.slice(0, 200) : undefined,
+      verdicts: (Array.isArray(result.factCheck.verdicts) ? result.factCheck.verdicts : []).filter(v => v && typeof v.id === 'string' && VERDICTS.includes(v.verdict)).slice(0, FACT_CHECK.maxClaims + 50).map(v => ({ id: v.id.slice(0, 10), verdict: v.verdict, note: typeof v.note === 'string' ? v.note.slice(0, 200) : '' })),
+    } : undefined;
+    const verification = verifyReport(job.brief, markdown, { retrievedUrls, simulated: !intent.live, evidence, factCheck });
     job.report = { markdown, fingerprint: fingerprint(markdown), attempt: job.attempts, adapter: intent.adapter, live: intent.live, model: typeof result.model === 'string' ? result.model.slice(0, 60) : null, retrieved: retrievedUrls.length, evidence: evidence.slice(0, 60), producedAt: now(), verification };
     if (!verification.passed) {
-      const failed = verification.checks.filter(c => !c.passed).map(c => c.label).join('; ');
+      const failed = verification.checks.filter(c => !c.passed).map(c => (c.id === 'factcheck' ? `${c.label}: ${c.detail}` : c.label)).join('; ');
       if (job.attempts >= s.pilot.maxAttempts) return failJob(s, ctx, job, `Automatic checks failed on the final attempt (${failed})`);
       job.revisionNote = `Fix: ${failed}`;
       return jobStatus(s, ctx, job, 'needs_revision', `Automatic checks failed (${failed})`);
@@ -1023,7 +1079,8 @@ export function createEngine({ now, id }) {
       agents, intents: s.intents.slice().reverse(), grants: s.grants, proposals: s.proposals, contracts: s.contracts, events: s.events, ledger,
       jobs: s.jobs, tiers: REPORT_TIERS, templates: TEMPLATES, cadences: CADENCES,
       retainers: s.retainers.map(r => ({ ...r, monthlyValue: r.status === 'active' ? Math.round(r.pricePerIssue * CADENCES[r.cadence].perMonth) : 0 })),
-      outbox: s.outbox,
+      outbox: s.outbox, inquiries: s.inquiries, orderLink: s.orderLink, factCheck: FACT_CHECK,
+      alerts: alertsFor(s, now(), { ledgerBalanced: tb.balanced, committed: pilotCommitted(s) }),
       pilot: (() => {
         const committed = pilotCommitted(s);
         const done = s.jobs.filter(j => ['completed', 'refunded'].includes(j.status));
@@ -1033,7 +1090,8 @@ export function createEngine({ now, id }) {
         return { ...s.pilot, spent: s.pilotSpent, committed, remaining: Math.max(0, s.pilot.totalBudget - committed), openJobs: s.jobs.filter(j => JOB_OPEN.has(j.status)).length,
           completed: s.jobs.filter(j => j.status === 'completed').length, refunded: s.jobs.filter(j => j.status === 'refunded').length, failed: s.jobs.filter(j => j.status === 'failed').length,
           netRevenue: revenue, cost, reviewCost, net: revenue - cost, customerFundsHeld: sumPrefix(s.balances, 'asset:customer-funds:'),
-          activeRetainers: s.retainers.filter(r => r.status === 'active').length,
+          activeRetainers: s.retainers.filter(r => r.status === 'active').length, newInquiries: s.inquiries.filter(q => q.status === 'new').length,
+          verifiedJobs: s.jobs.filter(j => j.brief.factCheck).length,
           monthlyRecurring: s.retainers.filter(r => r.status === 'active').reduce((n, r) => n + Math.round(r.pricePerIssue * CADENCES[r.cadence].perMonth), 0),
           messages: { pending: s.outbox.filter(m => m.status === 'pending' || m.status === 'sending').length, unknown: s.outbox.filter(m => m.status === 'unknown').length, sent: s.outbox.filter(m => m.status === 'sent').length },
           economics: {

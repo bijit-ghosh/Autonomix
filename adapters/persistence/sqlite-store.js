@@ -61,6 +61,15 @@ const MIGRATIONS = [
     CREATE TABLE provider_results (org_id TEXT NOT NULL, intent_id TEXT NOT NULL, adapter TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (org_id, intent_id));
     CREATE TABLE webhook_events (provider TEXT NOT NULL, event_id TEXT NOT NULL, org_id TEXT, received_at TEXT NOT NULL, PRIMARY KEY (provider, event_id));
   `),
+  // v4 (1.4): signed audit checkpoints (append-only) and their publication, and the alert log.
+  db => db.exec(`
+    CREATE TABLE checkpoints (org_id TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL, signature TEXT, key_id TEXT, PRIMARY KEY (org_id, seq));
+    CREATE TRIGGER checkpoints_append_only_u BEFORE UPDATE ON checkpoints BEGIN SELECT RAISE(ABORT, 'checkpoints are append-only'); END;
+    CREATE TRIGGER checkpoints_append_only_d BEFORE DELETE ON checkpoints BEGIN SELECT RAISE(ABORT, 'checkpoints are append-only'); END;
+    CREATE TABLE checkpoint_publications (org_id TEXT NOT NULL, seq INTEGER NOT NULL, target TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY (org_id, seq, target));
+    CREATE TABLE alert_log (org_id TEXT NOT NULL, key TEXT NOT NULL, severity TEXT NOT NULL, area TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
+      opened_at TEXT NOT NULL, resolved_at TEXT, open_sent_at TEXT, resolved_sent_at TEXT, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, PRIMARY KEY (org_id, key));
+  `),
 ];
 
 export function createStore(path = 'data/autonomix.sqlite', { now = () => new Date().toISOString(), id = randomUUID } = {}) {
@@ -119,6 +128,21 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     ownersWithTotp: db.prepare("SELECT COUNT(*) AS n FROM users WHERE org_id = ? AND role = 'owner' AND disabled = 0 AND totp_secret IS NOT NULL"),
     saveResult: db.prepare('INSERT OR IGNORE INTO provider_results (org_id, intent_id, adapter, body, created_at) VALUES (?, ?, ?, ?, ?)'),
     result: db.prepare('SELECT body FROM provider_results WHERE org_id = ? AND intent_id = ?'),
+    lastCheckpoint: db.prepare('SELECT body, hash, signature, key_id FROM checkpoints WHERE org_id = ? ORDER BY seq DESC LIMIT 1'),
+    insertCheckpoint: db.prepare('INSERT INTO checkpoints (org_id, seq, at, body, hash, signature, key_id) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    checkpointPage: db.prepare('SELECT c.body, c.hash, c.signature, c.key_id, (SELECT MIN(sent_at) FROM checkpoint_publications p WHERE p.org_id = c.org_id AND p.seq = c.seq) AS published_at FROM checkpoints c WHERE c.org_id = ? ORDER BY c.seq DESC LIMIT ?'),
+    unpublished: db.prepare('SELECT c.body, c.hash, c.signature, c.key_id FROM checkpoints c WHERE c.org_id = ? AND NOT EXISTS (SELECT 1 FROM checkpoint_publications p WHERE p.org_id = c.org_id AND p.seq = c.seq AND p.target = ?) ORDER BY c.seq LIMIT 10'),
+    publish: db.prepare('INSERT OR IGNORE INTO checkpoint_publications (org_id, seq, target, sent_at) VALUES (?, ?, ?, ?)'),
+    openAlerts: db.prepare('SELECT * FROM alert_log WHERE org_id = ? AND resolved_at IS NULL'),
+    alertByKey: db.prepare('SELECT * FROM alert_log WHERE org_id = ? AND key = ?'),
+    insertAlert: db.prepare('INSERT INTO alert_log (org_id, key, severity, area, title, detail, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    reopenAlert: db.prepare('UPDATE alert_log SET severity = ?, area = ?, title = ?, detail = ?, opened_at = ?, resolved_at = NULL, open_sent_at = NULL, resolved_sent_at = NULL, attempts = 0, last_error = NULL WHERE org_id = ? AND key = ?'),
+    resolveAlert: db.prepare('UPDATE alert_log SET resolved_at = ? WHERE org_id = ? AND key = ? AND resolved_at IS NULL'),
+    alertDeliveries: db.prepare('SELECT * FROM alert_log WHERE org_id = ? AND attempts < 8 AND ((open_sent_at IS NULL AND resolved_at IS NULL) OR (open_sent_at IS NOT NULL AND resolved_at IS NOT NULL AND resolved_sent_at IS NULL)) ORDER BY opened_at LIMIT 20'),
+    alertSentOpen: db.prepare('UPDATE alert_log SET open_sent_at = ?, last_error = NULL WHERE org_id = ? AND key = ?'),
+    alertSentResolved: db.prepare('UPDATE alert_log SET resolved_sent_at = ?, last_error = NULL WHERE org_id = ? AND key = ?'),
+    alertFailed: db.prepare('UPDATE alert_log SET attempts = attempts + 1, last_error = ? WHERE org_id = ? AND key = ?'),
+    alertHistory: db.prepare('SELECT key, severity, area, title, detail, opened_at, resolved_at, open_sent_at, resolved_sent_at, attempts, last_error FROM alert_log WHERE org_id = ? ORDER BY opened_at DESC LIMIT ?'),
     insertWebhook: db.prepare('INSERT OR IGNORE INTO webhook_events (provider, event_id, org_id, received_at) VALUES (?, ?, ?, ?)'),
   };
 
@@ -348,8 +372,54 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
         balances = { ok: canonical(rebuilt) === canonical(state.balances), accounts: Object.keys(rebuilt).length };
       } catch (error) { balances = { ok: false, error: error.message }; }
       const sequence = { ok: journal.count === state.chain.journal && audit.count === state.chain.audit };
-      return { ok: journal.ok && audit.ok && balances.ok && sequence.ok, journal, audit, balances, sequence, checkedAt: now(), note: 'Hash chains detect modification relative to this database; anchor the head hashes externally to detect wholesale rewrites.' };
+      return { ok: journal.ok && audit.ok && balances.ok && sequence.ok, journal, audit, balances, sequence, checkedAt: now(), note: 'Hash chains detect modification relative to this database. Signed checkpoints, kept or published outside it, detect a wholesale rewrite.' };
     },
+    // ---- signed checkpoints ---------------------------------------------------
+    /**
+     * Records the current heads of both hash chains, the balances and the previous checkpoint, signed with
+     * the server's key. Refused unless the chains verify. Skipped when nothing changed since the last one.
+     */
+    createCheckpoint(orgId, signer = null, { force = false } = {}) {
+      return tx(() => {
+        const v = store.verify(orgId);
+        if (!v.ok) throw new DomainError('The hash chains do not verify; no checkpoint was written. Investigate before continuing.', 409);
+        const last = q.lastCheckpoint.get(orgId);
+        const prev = last ? JSON.parse(last.body) : null;
+        if (!force && prev && prev.journal.head === v.journal.head && prev.audit.head === v.audit.head) return null;
+        const body = { version: 1, orgId, seq: (prev?.seq || 0) + 1, at: now(), journal: { count: v.journal.count, head: v.journal.head }, audit: { count: v.audit.count, head: v.audit.head },
+          balancesHash: sha256(canonical(readState(orgId).balances)), previous: last?.hash || GENESIS, keyId: signer?.keyId || null, algorithm: signer ? signer.algorithm : null };
+        const text = canonical(body);
+        const hash = sha256(text);
+        const signature = signer ? signer.sign(text) : null;
+        q.insertCheckpoint.run(orgId, body.seq, body.at, JSON.stringify(body), hash, signature, body.keyId);
+        return { ...body, hash, signature };
+      });
+    },
+    checkpoints: (orgId, limit = 50) => q.checkpointPage.all(orgId, limit).map(r => ({ ...JSON.parse(r.body), hash: r.hash, signature: r.signature, publishedAt: r.published_at || null })),
+    unpublishedCheckpoints: (orgId, target) => q.unpublished.all(orgId, target).map(r => ({ ...JSON.parse(r.body), hash: r.hash, signature: r.signature })),
+    markCheckpointPublished(orgId, seq, target) { q.publish.run(orgId, seq, target, now()); },
+
+    // ---- alert log -------------------------------------------------------------
+    /** Opens alerts that are new, reopens cleared ones that came back, and closes those no longer present. */
+    syncAlerts(orgId, current) {
+      return tx(() => {
+        const open = new Map(q.openAlerts.all(orgId).map(r => [r.key, r]));
+        let opened = 0, resolved = 0;
+        for (const a of current) {
+          if (open.has(a.key)) { open.delete(a.key); continue; }
+          const existing = q.alertByKey.get(orgId, a.key);
+          if (existing) q.reopenAlert.run(a.severity, a.area, a.title, a.detail, now(), orgId, a.key); else q.insertAlert.run(orgId, a.key, a.severity, a.area, a.title, a.detail, now());
+          opened++;
+        }
+        for (const key of open.keys()) { q.resolveAlert.run(now(), orgId, key); resolved++; }
+        return { opened, resolved };
+      });
+    },
+    alertDeliveries: orgId => q.alertDeliveries.all(orgId),
+    markAlertSent(orgId, key, kind) { (kind === 'resolved' ? q.alertSentResolved : q.alertSentOpen).run(now(), orgId, key); },
+    markAlertFailed(orgId, key, error) { q.alertFailed.run(String(error).slice(0, 200), orgId, key); },
+    alertHistory: (orgId, limit = 50) => q.alertHistory.all(orgId, limit).map(r => ({ key: r.key, severity: r.severity, area: r.area, title: r.title, detail: r.detail, openedAt: r.opened_at, resolvedAt: r.resolved_at, sentAt: r.open_sent_at, resolvedSentAt: r.resolved_sent_at, attempts: r.attempts, lastError: r.last_error })),
+
     backup(destination) { db.exec(`VACUUM INTO '${String(destination).replaceAll("'", "''")}'`); },
     ping() { return db.prepare('SELECT 1 AS ok').get().ok === 1; },
     close: () => db.close(),

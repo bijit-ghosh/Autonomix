@@ -28,6 +28,7 @@ Start with [three architecture diagrams](docs/diagrams/README.md): runtime today
 - [API reference](docs/API.md)
 - [Research-report pilot](docs/PILOT_RESEARCH_REPORTS.md)
 - [Payments](docs/PAYMENTS.md)
+- [Alerts and signed checkpoints](docs/ALERTS_AND_CHECKPOINTS.md)
 - [Ten-capability implementation plan](docs/CAPABILITY_PLAN.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Launch readiness](docs/LAUNCH_READINESS.md)
@@ -75,6 +76,7 @@ The runner uses `/usr/bin/chromium` when present, otherwise Playwright's install
 - **Earn:** agent fleet, six market scenarios, intent cycles, autopilot scheduler, escrowed subcontracts
 - **Research pilot (v1.2):** one paid workflow end to end: quote with a margin guard, customer prepayment held as a liability, worst-case reservation, report production, nine automatic checks including source provenance and quoted support, human review priced per tier, and a customer link where the customer pays, reads, accepts or disputes. Payments are simulated until a provider is connected through the signed webhook ([payments](docs/PAYMENTS.md)); a live Claude writer is off until the server operator and the workspace owner both enable it ([details](docs/PILOT_RESEARCH_REPORTS.md))
 - **Grow (v1.3):** job templates (research report, competitor watch, market scan, vendor comparison), weekly or monthly retainers that issue one quoted job per period, automatic customer emails checked for truthfulness before sending (simulated unless a real email service is configured, [details](docs/CUSTOMER_EMAIL.md)), and unit economics by template, tier and channel
+- **Trust (v1.4):** *Verified* reports, where a separate checker pass checks every cited claim against its quoted sources for a per-tier surcharge; a public order page where prospects ask for quotes that an operator reviews; alerts computed from the workspace and optionally sent to a signed webhook; daily Ed25519-signed audit checkpoints and an offline checker for evidence exports ([details](docs/ALERTS_AND_CHECKPOINTS.md))
 - **Two-factor sign-in (v1.2):** authenticator-app codes for any user; the go-live checklist expects every owner to use it
 - **Sustain:** double-entry journal, reservations, reserve floor, agent/workspace/tier caps, circuit breakers, reconciliation of unknown outcomes
 - **Improve:** analytics- and operator-generated proposals, held-out evaluation, canary deployment, automatic and manual rollback, benchmark lab

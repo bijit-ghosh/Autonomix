@@ -10,7 +10,7 @@ Autonomix separates business decisions from provider integrations and from the a
 | --- | --- | --- |
 | Console/API | Authenticated React console and API, roles, API keys, organizations, rate limits, CSP, emergency stop, metrics | SSO/MFA, streaming telemetry |
 | Domain | `core/engine.js`: journal postings, durable intents, breakers, grants, canaries, escrow; pure evaluator and market model | Truthfulness gate for outbound claims |
-| Persistence | Migrated SQLite schema: users, sessions, keys, per-org snapshots, append-only hash-chained journal and audit | Server database for horizontal scale; external anchoring |
+| Persistence | Migrated SQLite schema: users, sessions, keys, per-org snapshots, append-only hash-chained journal and audit; v1.4 signed checkpoints and alert log | Server database for horizontal scale; a public timestamping service |
 | Execution | Async runtime with reserve → dispatch → adapter → record transactions, timeouts to unknown, crash recovery, autopilot | Live provider adapters |
 | Ports | Simulated market adapter plus executable conformance checks (`adapters/execution/conformance.js`) | Production SDK adapters |
 | Autonomy | Evaluator wired to owner-signed, version-bound, expiring grants with automatic demotion; T2+ requires live evidence | Live evidence ingestion |
@@ -75,7 +75,7 @@ flowchart LR
 | Memory checkpoint | Runtime | Sensitive data encrypted/redacted; reference economic facts rather than rewriting them |
 | Evidence root | Audit service | Hash-linked records plus independently retained checkpoints |
 
-In 1.0 the journal and audit records are append-only rows (enforced by triggers) with hash chains; the per-organization snapshot is a cache that verification rebuilds from the journal. Grants are issued by owners in the control plane; candidates are evaluated by `core/evaluation.js`, which agents cannot modify. Hash chains detect modification relative to a trusted head; anchor head hashes externally to detect wholesale rewrites.
+In 1.0 the journal and audit records are append-only rows (enforced by triggers) with hash chains; the per-organization snapshot is a cache that verification rebuilds from the journal. Grants are issued by owners in the control plane; candidates are evaluated by `core/evaluation.js`, which agents cannot modify. Hash chains detect modification relative to a trusted head; since v1.4, daily checkpoints signed with a key held outside the database (and optionally posted to an outside webhook) detect wholesale rewrites; see [alerts and checkpoints](ALERTS_AND_CHECKPOINTS.md).
 
 ## Action lifecycle and failure mechanics
 

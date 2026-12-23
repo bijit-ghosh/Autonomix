@@ -1,4 +1,4 @@
-# Research-report pilot (v1.3)
+# Research-report pilot (v1.4)
 
 The first paid workflow from the [objective](OBJECTIVE.md)'s "initial product wedge": accept a scoped research job, quote it, reserve its cost, produce a report, check it, have a person review it, collect payment on acceptance and reconcile the cost. It exists so that one narrow loop can be measured honestly before anything broader.
 
@@ -64,15 +64,53 @@ Off by default; an owner turns them on in the pilot policy. Customers who gave a
 
 The pilot page shows closed jobs grouped by template, tier and channel (one-off or retainer): revenue after refunds, full cost (writing and review), net, margin, refund rate, attempts per job and hours to deliver. Figures come from the booked job amounts, so they agree with the journal.
 
+## Verified reports (v1.4)
+
+A job, retainer or order request can ask for **Verified**. It adds a surcharge to the tier price: Brief +$20, Standard +$50, Deep dive +$100. The worst-case quote includes one more metered request.
+
+After the writer finishes, a separate checker pass looks at every cited sentence in the report body (claims, up to 300). It judges each claim *supported*, *unsupported* or *unclear*, and checks only against the passages the writer quoted from that claim's sources.
+
+- **Live writer:** one extra Claude request with a fixed JSON schema and no tools. `AUTONOMIX_CHECKER_MODEL` can name a different model (the default is the writer's model). If the checker's connection drops, the outcome is *unknown* and is reconciled like any other paid call. If the checker refuses the request, the report fails the check and goes back for revision.
+- **Simulated writer:** produces verdicts and sometimes plants an unsupported claim on a first attempt, so the revision path is exercised.
+
+The new automatic check, *every cited claim is supported by its quoted sources*, passes only when:
+
+- every claim was checked;
+- none is unsupported;
+- no more than 10% are unclear.
+
+The job page lists any unsupported claims. The customer page shows how many claims were checked.
+
+**What it proves and what it does not.** It shows that each cited statement says what its quoted source passages say. It does not show that the sources are right, or that uncited text is true. Human review stays required. The live checker has been tested only against a stand-in API client, not real traffic.
+
+## Public order page (v1.4)
+
+An owner creates an order link in Research pilot → Order requests, then turns on *Public order page takes requests* in the pilot policy. The page at `/order/<link>` lets a visitor:
+
+- pick a template, a tier and Verified;
+- ask a question;
+- leave a name and email.
+
+Every submission waits as an **order request**. Nothing is priced, charged or emailed at that point. An operator then either quotes it, which creates an ordinary job with its own customer link (the quote email goes out only if customer emails are on), or declines it with a reason (the visitor is not emailed, so the page cannot be used to send mail to people who never asked).
+
+Limits:
+
+- requests per IP address (`AUTONOMIX_ORDER_RATE`, default 5 every 10 minutes);
+- at most 25 requests waiting at once;
+- a repeat of a waiting request is refused.
+
+Making a new link stops the old one working; removing the link closes the page. Links are compared in constant time.
+
 ## Go-live checklist
 
-The pilot page shows a checklist computed from the workspace, not ticked by hand: live writer configured, live writer permitted, rate sheet reviewed, payment provider connected, every owner on two-factor sign-in, assigned agent at the pilot tier, real customer emails, and a first live job accepted by a customer.
+The pilot page shows a checklist computed from the workspace, not ticked by hand: live writer configured, live writer permitted, rate sheet reviewed, payment provider connected, every owner on two-factor sign-in, assigned agent at the pilot tier, real customer emails, a first live job accepted by a customer, alerts sent outside the server, and checkpoints signed with a key held outside the database (10 items). See [alerts and checkpoints](ALERTS_AND_CHECKPOINTS.md).
 
 ## What is not done (proposed)
 
 - **A specific payment provider.** The signed webhook contract is implemented and tested; translating one provider's events (for example a card processor's checkout completion) into it, and issuing that provider's payment links, is deployment work. Connecting real funds also needs the custody and legal decisions in [launch readiness](LAUNCH_READINESS.md).
 - **A tested real email service.** The HTTP mailer follows a common transactional-email request shape and is tested against a fake server only; check it against your provider before relying on it.
+- **Pricing on the order page.** Visitors see list prices only; the operator's quote sets the final price.
 - **Collecting retainer payments in advance.** Each issue is paid on its own link; subscriptions with stored cards need a payment provider.
-- **Fact checking.** Automatic checks prove structure, provenance and that quoted passages exist, not that the findings are true. Human review stays required for live jobs.
+- **Checking that findings are true.** Verified reports check each cited claim against its quoted sources (implemented); nothing checks whether the sources themselves are right. Human review stays required for live jobs.
 - **In-flight live calls at a crash.** A call that was still running when the process stopped needs manual resolution.
 - **Seeded agents are T0.** The pilot defaults to T1, which simulated evidence can reach. Owners can lower the minimum for sandbox trials; live operation should keep T1 or higher.
