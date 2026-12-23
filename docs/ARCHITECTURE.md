@@ -1,20 +1,22 @@
 # Runtime architecture
 
-[Visual guide: three compact diagrams](diagrams/README.md).
+<p align="center"><img src="diagrams/architecture.svg" alt="Autonomix 1.4 system map: people, one Node.js process with a pure domain core and SQLite store, and outside services that stay off until configured" width="900"></p>
 
-Autonomix separates business decisions from provider integrations and from the authority to spend or act. Its target is an extensible runtime and benchmark for economically accountable agents; the currently shipped app is a local simulation. [The objective](OBJECTIVE.md) defines what self-sustaining means.
+**Interactive:** open [the system map](diagrams/architecture.html) (a 7-step tour with a component reference table) and [a paid job, step by step](diagrams/architecture-job.html) (an 8-step sequence with failure handling) in a browser. Use the buttons or the arrow keys, and hover a box for a note. GitHub shows HTML as source, so download or clone the repository to step through them. More views are in the [diagram guide](diagrams/README.md).
 
-## Implementation status
+Autonomix separates business decisions from provider integrations and from the authority to spend or act. One paid workflow (the research pilot) runs end to end, simulated by default and live with a server setting plus an owner's permission. [The objective](OBJECTIVE.md) defines what self-sustaining means.
 
-| Layer | Implemented in 1.0 | Target, not yet implemented |
+## Implementation status (1.4)
+
+| Layer | Implemented | Target, not yet implemented |
 | --- | --- | --- |
-| Console/API | Authenticated React console and API, roles, API keys, organizations, rate limits, CSP, emergency stop, metrics | SSO/MFA, streaming telemetry |
-| Domain | `core/engine.js`: journal postings, durable intents, breakers, grants, canaries, escrow; pure evaluator and market model | Truthfulness gate for outbound claims |
-| Persistence | Migrated SQLite schema: users, sessions, keys, per-org snapshots, append-only hash-chained journal and audit; v1.4 signed checkpoints and alert log | Server database for horizontal scale; a public timestamping service |
-| Execution | Async runtime with reserve → dispatch → adapter → record transactions, timeouts to unknown, crash recovery, autopilot | Live provider adapters |
-| Ports | Simulated market adapter plus executable conformance checks (`adapters/execution/conformance.js`) | Production SDK adapters |
-| Autonomy | Evaluator wired to owner-signed, version-bound, expiring grants with automatic demotion; T2+ requires live evidence | Live evidence ingestion |
-| Improvements | Held-out evaluation, canary, automatic and manual rollback | Isolated real code/prompt candidates |
+| Console/API | React console and API: organizations, roles, API keys, two-factor sign-in, rate limits, CSP, emergency stop, metrics, alerts; customer link and public order page | Single sign-on, streaming telemetry |
+| Domain | `core/engine.js`: journal postings, durable intents, breakers, grants, canaries, escrow; `core/research.js`: quotes, margin floor, nine automatic checks, the Verified claim check; truthfulness check on customer emails; `core/alerts.js` | Truthfulness checks for outbound channels beyond email |
+| Persistence | Migrated SQLite schema (v1–v4): users, sessions, keys, per-org snapshots, append-only hash-chained journal and audit, signed checkpoints, alert delivery log | Server database for horizontal scale; a public timestamping service |
+| Execution | Async runtime: reserve → dispatch → save result → record in separate transactions, timeouts to unknown, crash recovery, autopilot, retainers, alert and checkpoint schedule | Workers in separate processes |
+| Adapters | Simulated and Claude research writers; simulated and HTTPS mailers; HMAC alert webhook; Ed25519 checkpoint signer; authenticator codes; simulated market with conformance checks | A specific payment provider SDK; an isolated hardware signer |
+| Autonomy | Evaluator wired to owner-signed, version-bound, expiring grants with automatic demotion; T2+ requires live evidence | Live evidence ingestion for T2/T3 |
+| Improvements | Held-out evaluation, canary, automatic and manual rollback | Isolated real code or prompt candidates |
 
 A directory or interface specification is not a working integration. The console's legacy `autonomy` field denotes a sandbox improvement level, not the T0–T3 permission system.
 
@@ -47,19 +49,28 @@ The planner proposes actions; it does not possess signing keys or mutate permiss
 
 ```mermaid
 flowchart LR
-  UI[src: React console] --> API[server/app.js]
-  API --> Runtime[server/runtime.js]
+  Index[server/index.js: composition] --> API[server/app.js]
+  Index --> Runtime[server/runtime.js]
+  Index -. injects .-> Ports[adapters: research writers · notify · checkpoint signer · sim market]
+  UI[src: console, customer link, order page] --> API
+  API --> Runtime
   API --> Store[adapters/persistence/sqlite-store.js]
   Runtime --> Store
-  Runtime --> Adapter[adapters/execution/sim-market.js]
+  Runtime --> Ports
+  Store --> TOTP[adapters/identity/totp.js]
   Store --> Engine[core/engine.js]
   Engine --> Ledger[core/ledger.js]
-  Engine --> Market[core/market.js]
-  Engine --> Eval[core/evaluation.js]
+  Engine --> Research[core/research.js]
+  Engine --> Notify[core/notify.js]
+  Engine --> Alerts[core/alerts.js]
+  Engine --> Eval[core/evaluation.js · market.js]
   Engine --> Autonomy[core/autonomy.js]
   Engine --> Perms[core/permissions.js]
-  Store --> DB[(SQLite: journal, audit, workspaces, identities)]
+  Store --> DB[(SQLite: journal, audit, checkpoints, workspaces, identities)]
+  Verify[server/checkpoint-verify.js] --> Ledger
 ```
+
+Arrows point from caller to callee. Nothing in `core/` points outward.
 
 `server/index.js` composes the runtime. `core/` imports nothing outside `core/`; clocks and IDs are injected. The runtime wraps the reservation, dispatch and outcome recording in separate transactions so the adapter call happens outside any database transaction. `server/economy.js`, `server/store.js` and `core/economy.js` remain compatibility exports.
 
@@ -75,7 +86,7 @@ flowchart LR
 | Memory checkpoint | Runtime | Sensitive data encrypted/redacted; reference economic facts rather than rewriting them |
 | Evidence root | Audit service | Hash-linked records plus independently retained checkpoints |
 
-In 1.0 the journal and audit records are append-only rows (enforced by triggers) with hash chains; the per-organization snapshot is a cache that verification rebuilds from the journal. Grants are issued by owners in the control plane; candidates are evaluated by `core/evaluation.js`, which agents cannot modify. Hash chains detect modification relative to a trusted head; since v1.4, daily checkpoints signed with a key held outside the database (and optionally posted to an outside webhook) detect wholesale rewrites; see [alerts and checkpoints](ALERTS_AND_CHECKPOINTS.md).
+The journal and audit records are append-only rows (enforced by triggers) with hash chains; the per-organization snapshot is a cache that verification rebuilds from the journal. Grants are issued by owners in the control plane; candidates are evaluated by `core/evaluation.js`, which agents cannot modify. Hash chains detect modification relative to a trusted head; since v1.4, daily checkpoints signed with a key held outside the database (and optionally posted to an outside webhook) detect wholesale rewrites; see [alerts and checkpoints](ALERTS_AND_CHECKPOINTS.md).
 
 ## Action lifecycle and failure mechanics
 

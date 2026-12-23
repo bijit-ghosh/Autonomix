@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problems go to a private advisory, not here. See SECURITY.md."
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "From GET /api/health, or the footer of the console."
+      placeholder: "1.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Ledger and money, Research pilot, Customer link or order page, Autonomy and grants, Improvement lab, Alerts and checkpoints, Authentication and roles, Deployment, Console UI, Documentation, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Run npm run dev\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: money
+    attributes:
+      label: Money or permission impact
+      description: "Does this let money move, a balance go wrong, or a permission widen without authorization?"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "Server log lines (JSON). Remove secrets, emails and customer data."
+      render: shell

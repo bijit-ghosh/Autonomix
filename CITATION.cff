@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use Autonomix, please cite it as below."
+title: "Autonomix: an economic control plane for accountable AI agents"
+type: software
+authors:
+  - name: "Bijit Ghosh"
+version: 1.4.0
+date-released: 2026-12-23
+license: MIT
+repository-code: "https://github.com/bijit-ghosh/autonomix"
+keywords:
+  - ai-agents
+  - double-entry-ledger
+  - autonomy
+  - audit
+  - simulation

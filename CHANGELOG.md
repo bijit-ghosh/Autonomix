@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: documentation and repository
+
+- **Interactive architecture.** `docs/diagrams/architecture.html` is a 7-step tour of the system map with a component reference table (where each part lives, the rules it keeps, what tests it). `architecture-job.html` walks through a paid research job in 8 steps, with failure handling. Both work by keyboard, show the complete figure without JavaScript or motion, and have static SVG copies. The stale v0.1 `runtime.html` is retired.
+- **README rewritten:** screenshots, badges, quick start, feature and status tables, configuration, testing and a documentation map. Corrected the claim that the ledger is not double-entry.
+- **New docs:** documentation index, glossary, FAQ, troubleshooting, threat model; architecture and repository structure updated to 1.4.
+- **Community files:** SECURITY, CODE_OF_CONDUCT, SUPPORT, CITATION, issue forms, pull request template, Dependabot, `.editorconfig`, `.nvmrc`, an expanded CONTRIBUTING.
+- No runtime code changed.
+
 ## 1.4.0 — 2026-12-23
 
 Makes the research pilot easier to trust and easier to buy from: an optional fact check that customers pay for, a public order page, alerts that leave the console, and signed audit checkpoints that a rewritten history cannot fake. Everything stays simulated by default. Each outside connection (alert webhook, signing key, checker model) is off until a server setting turns it on.
