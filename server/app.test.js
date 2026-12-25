@@ -205,7 +205,7 @@ test('state persists across restarts and interrupted dispatches recover as unkno
     let store = createStore(path);
     const user = store.setupOwner({ email: 'o@example.com', password: PASSWORD });
     const actor = { kind: 'user', role: 'owner', id: user.id, label: user.email };
-    let s = store.dispatch(user.orgId, 'plan', {}, actor);
+    const s = store.dispatch(user.orgId, 'plan', {}, actor);
     const intentId = s.lastPlan.intentIds[0];
     store.dispatch(user.orgId, 'dispatch', { intentId }, actor); // crash happens after this
     const before = store.get(user.orgId);

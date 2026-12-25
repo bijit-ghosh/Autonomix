@@ -12,8 +12,9 @@
 
 ## Validation
 
-- [ ] `npm test`
+- [ ] `npm run lint`
+- [ ] `npm run coverage`
 - [ ] `npm run build`
 - [ ] `npm run test:e2e`
-- [ ] Docs and CHANGELOG updated where behaviour changed
+- [ ] Docs and CHANGELOG updated where behaviour changed; `npm run openapi` after route changes
 - [ ] No credentials, databases, build output or `node_modules` committed

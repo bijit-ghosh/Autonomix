@@ -16,8 +16,8 @@ We aim to acknowledge a report within 3 working days and to agree a fix and disc
 
 | Version | Supported |
 | --- | --- |
-| 1.4.x | Yes |
-| < 1.4 | No: please upgrade (databases migrate in place) |
+| 1.5.x | Yes |
+| < 1.5 | No: please upgrade (databases migrate in place) |
 
 ## Scope
 
@@ -30,7 +30,9 @@ Out of scope: problems that need an owner's own credentials or server access, de
 The [threat model](docs/THREAT_MODEL.md) lists assets, attackers and controls. In short:
 
 - Simulation is the default. Live writers, payments, email and alerts each need an explicit server setting.
-- Passwords use scrypt. Sessions are HTTP-only cookies. Two-factor sign-in is available. API keys are stored hashed.
+- Passwords use scrypt. Sessions are HTTP-only cookies that each person can review and end. Two-factor sign-in has single-use recovery codes. API keys and recovery codes are stored hashed.
+- Every sign-in and membership change (members, roles, resets, two-factor, API keys) is written to the hash-chained audit log.
+- CodeQL scans every change; Dependabot keeps dependencies current.
 - Every route checks the caller's role. Customer and order links are random 192-bit tokens compared in constant time.
 - Webhooks are HMAC-signed with a timestamp. Security headers include a strict content security policy.
 - The journal, audit log and checkpoints are append-only (database triggers) and hash-chained. Checkpoints are signed with an Ed25519 key that never enters the database.

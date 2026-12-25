@@ -15,7 +15,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --audit-level=high --omit=dev
-      - run: npm test
+      - run: npm run lint
+      - name: Unit and API tests with a coverage floor
+        run: npm run coverage
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

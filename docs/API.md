@@ -1,4 +1,4 @@
-# HTTP API (v1.4)
+# HTTP API (v1.5)
 
 All routes are under `/api`. Money fields are integer USD cents. Mutations return the full presented workspace state unless noted. Errors return `{ "error": "message", "requestId": "…" }` (plus `details` for refused grants) with an appropriate status: 400 invalid input, 401 unauthenticated, 403 forbidden role or cross-origin write, 404 unknown resource, 409 invalid state transition, 413 oversized body (32 KiB limit), 423 workspace frozen, 429 rate limited.
 
@@ -13,12 +13,18 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 | GET | `/auth/status` | public | `needsSetup`, signup flag, current user and organization |
 | POST | `/auth/setup` | public, once | `{email, password, name?, orgName?}` creates the first owner + workspace |
 | POST | `/auth/register` | public if `AUTONOMIX_ALLOW_SIGNUP=true` | New organization (tenant) and owner |
-| POST | `/auth/login` | public, rate limited | `{email, password, code?}`. With two-factor on, a missing or wrong code returns 401 `{needsCode: true}` |
+| POST | `/auth/login` | public, rate limited | `{email, password, code?}`. With two-factor on, a missing or wrong code returns 401 `{needsCode: true}`. `code` may be a 6-digit authenticator code or a recovery code (works once) |
 | POST | `/auth/logout` | any | Ends the session |
 | POST | `/auth/password` | any user | `{current, next}`; ends all sessions |
 | POST | `/auth/2fa/setup` | any user (not API keys) | Returns `{secret, uri}` for an authenticator app; nothing changes until enabled |
-| POST | `/auth/2fa/enable` | any user | `{code}` from the app; turns two-factor sign-in on |
-| POST | `/auth/2fa/disable` | any user | `{password, code}` |
+| POST | `/auth/2fa/enable` | any user | `{code}` from the app; turns two-factor sign-in on and returns `{user, recoveryCodes}`: ten single-use codes, shown once |
+| POST | `/auth/2fa/recovery-codes` | any user (not API keys) | `{password}`; returns ten new recovery codes and retires the old ones |
+| POST | `/auth/2fa/disable` | any user | `{password, code}`; also removes recovery codes |
+| GET | `/auth/sessions` | any user (not API keys) | Your active sign-ins: `{sessions: [{id, current, createdAt, lastSeenAt, expiresAt, userAgent, ip}]}` |
+| POST | `/auth/sessions/end-others` | any user (not API keys) | Signs out every other session of yours; returns `{ended}` |
+| POST | `/auth/sessions/:id/end` | any user (not API keys) | Signs out one of your other sessions; the one in use cannot be ended here |
+
+Every sign-in and membership change below (two-factor on or off, recovery codes, sessions ended, password changes and resets, members added, roles, disabling, API keys) is written to the hash-chained audit log as a `security` record. Secrets are never recorded.
 
 ## Workspace and operations
 
@@ -116,6 +122,8 @@ The browser page is `/order/:link`. Operator routes for requests:
 | GET | `/audit/export.json` | auditor | Evidence bundle: verification, audit log, journal |
 | GET/POST | `/users` | owner | List / invite `{email, name?, role}` (returns a one-time temporary password) |
 | PATCH | `/users/:id` | owner | `{role?, disabled?}`; cannot change yourself; one active owner minimum |
+| POST | `/users/:id/reset-password` | owner (not API keys) | Issues a one-time temporary password and signs the person out everywhere; not for yourself |
+| POST | `/users/:id/reset-2fa` | owner (not API keys) | For a lost authenticator and recovery codes: removes two-factor and signs the person out everywhere; not for yourself |
 | GET/POST | `/api-keys` | owner | List / create `{name, role}` (key shown once) |
 | POST | `/api-keys/:id/revoke` | owner | Revoke |
 | GET | `/backup` | owner | Consistent SQLite snapshot download |

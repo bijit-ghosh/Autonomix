@@ -103,7 +103,7 @@ test('engine: a verified job is delivered only when every claim is supported; an
 test('engine: malformed checker output is dropped, so the claims count as unchecked', () => {
   const h = harness();
   const j = job(h, { factCheck: true });
-  const done = h.produce(j, md => ({ checker: 'x'.repeat(500), verdicts: [{ id: 'c1', verdict: 'supported' }, { id: 7, verdict: 'supported' }, { id: 'c2', verdict: 'trust me' }, null] }));
+  const done = h.produce(j, _md => ({ checker: 'x'.repeat(500), verdicts: [{ id: 'c1', verdict: 'supported' }, { id: 7, verdict: 'supported' }, { id: 'c2', verdict: 'trust me' }, null] }));
   assert.equal(done.status, 'needs_revision');
   assert.equal(done.report.verification.factCheck.checker.length, 60);
   assert.equal(done.report.verification.factCheck.checked, 1);

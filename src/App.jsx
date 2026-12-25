@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LoaderCircle, Zap, ShieldCheck } from 'lucide-react';
 import { api } from './api.js';
 import Workspace from './Workspace.jsx';
@@ -43,7 +43,7 @@ function AuthScreen({ auth, onDone }) {
         {mode !== 'login' && <label className="form-field">Your name<input name="name" maxLength={80} autoComplete="name" /></label>}
         <label className="form-field">Email<input name="email" type="email" required autoComplete="email" /></label>
         <label className="form-field">Password<input name="password" type="password" required minLength={mode === 'login' ? 1 : 10} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
-        {mode === 'login' && needsCode && <label className="form-field">Authentication code<input name="code" required inputMode="numeric" pattern="\d{6}" maxLength={6} autoComplete="one-time-code" autoFocus /></label>}
+        {mode === 'login' && needsCode && <label className="form-field">Authentication code<input name="code" required maxLength={24} autoComplete="one-time-code" autoFocus aria-describedby="code-help" /><small id="code-help" className="muted">The 6-digit code from your authenticator app, or one of your recovery codes.</small></label>}
         <button className="btn primary wide" disabled={busy} type="submit">{busy ? 'Working…' : mode === 'setup' ? 'Create owner and workspace' : mode === 'register' ? 'Create organization' : 'Sign in'}</button>
       </form>
       {!auth.needsSetup && auth.allowSignup && <button className="text-btn center" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>{mode === 'login' ? 'New organization? Create one' : 'Have an account? Sign in'}</button>}

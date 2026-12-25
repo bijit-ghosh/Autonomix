@@ -1,6 +1,6 @@
 {
   "name": "autonomix",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,9 +12,12 @@
     "start": "NODE_ENV=production node --disable-warning=ExperimentalWarning server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test server/*.test.js core/*.test.js adapters/*/*.test.js",
     "test:e2e": "playwright test",
-    "check": "npm test && npm run build && npm run test:e2e",
+    "lint": "eslint .",
+    "coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage --test-coverage-exclude='**/*.test.js' --test-coverage-lines=95 --test-coverage-branches=80 --test-coverage-functions=88 server/*.test.js core/*.test.js adapters/*/*.test.js",
+    "check": "npm run lint && npm test && npm run build && npm run test:e2e",
     "checkpoint:keygen": "node scripts/checkpoint-keygen.mjs",
-    "evidence:verify": "node scripts/verify-evidence.mjs"
+    "evidence:verify": "node scripts/verify-evidence.mjs",
+    "openapi": "node scripts/build-openapi.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
@@ -24,9 +27,14 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@playwright/test": "^1.66.1",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.1.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "vite": "^8.4.4"
   }
 }

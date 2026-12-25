@@ -180,7 +180,7 @@ export function parseReport(markdown) {
   return { title, sections: sections.map(s => ({ heading: s.heading, words: s.body.join(' ').split(/\s+/).filter(Boolean).length })), sources, citations, words, paragraphs, bodyText };
 }
 
-const SENTENCE_END = /(?<=[.!?](?:\s*\[\d{1,3}\])*)\s+(?=[A-Z0-9"'(\[])/;
+const SENTENCE_END = /(?<=[.!?](?:\s*\[\d{1,3}\])*)\s+(?=[A-Z0-9"'([])/;
 /**
  * Cited claims of a report: every sentence in the body that carries a citation, numbered in order.
  * The domain and every checker derive the same list from the same text, so a checker cannot skip a claim.

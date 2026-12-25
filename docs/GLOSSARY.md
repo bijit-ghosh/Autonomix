@@ -4,6 +4,8 @@
 | --- | --- |
 | **Agent** | A budget-controlled worker with its own balance, version, tier and circuit breaker. In simulation it runs market cycles; in the pilot it produces research reports. |
 | **Autonomy tier (T0–T3)** | How much an agent may do: T0 simulation, T1 micro-budget, T2 live commerce, T3 bounded delegation. Raised only by an owner-signed grant. |
+| **Recovery code** | One of ten single-use codes shown when two-factor sign-in is turned on; signs a person in once without their authenticator app. |
+| **Security record** | An audit record of a sign-in or membership change (two-factor, resets, roles, sessions, API keys). Never contains a secret. |
 | **Grant** | An owner's signed permission for one agent version to act at one tier until an expiry. Agents cannot issue, widen or extend their own grants. |
 | **Eligibility** | Evidence says an agent *could* be promoted. It is not permission; only a grant is. |
 | **Intent** | A durable record of one external effect (a model call, an email). It moves *reserved → dispatched → succeeded / rejected / unknown*. |

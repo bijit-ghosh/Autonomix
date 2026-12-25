@@ -1,0 +1,3939 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Autonomix HTTP API",
+    "version": "1.5.0",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "description": "Generated from server/app.js (routes and roles) and docs/API.md (descriptions) by scripts/build-openapi.mjs. Money is integer USD cents. `x-autonomix-role` is the minimum role the server checks; roles rank viewer < auditor < operator < owner. Request and response shapes are described in docs/API.md."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ax_session",
+        "description": "Browser session (HttpOnly, SameSite=Strict)."
+      },
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API key `axk_…`; viewer, auditor or operator only."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "Error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/agents": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{name, strategy, budget, dailyLimit}",
+        "description": "{name, strategy, budget, dailyLimit}. Access: owner.",
+        "operationId": "postAgents",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/adjust": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{amount, memo} reversible manual correction",
+        "description": "{amount, memo} reversible manual correction. Access: owner.",
+        "operationId": "postAgentsIdAdjust",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/allocate": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{amount} treasury ↔ agent transfer",
+        "description": "{amount} treasury ↔ agent transfer. Access: owner.",
+        "operationId": "postAgentsIdAllocate",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/autonomy": {
+      "get": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Evaluator report: decision, eligible/authorized tier, evidence, reasons",
+        "description": "Evaluator report: decision, eligible/authorized tier, evidence, reasons. Access: viewer.",
+        "operationId": "getAgentsIdAutonomy",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/grants": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{toTier, expiresInDays?}; refused (409 with details.report) unless the evaluator returns promote",
+        "description": "{toTier, expiresInDays?}; refused (409 with details.report) unless the evaluator returns promote. Access: owner.",
+        "operationId": "postAgentsIdGrants",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/pause": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Pause or resume",
+        "description": "Pause or resume. Access: operator.",
+        "operationId": "postAgentsIdPause",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/resume": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Pause or resume",
+        "description": "Pause or resume. Access: operator.",
+        "operationId": "postAgentsIdResume",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/rollback": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Restore the previous behavior version (as a new version)",
+        "description": "Restore the previous behavior version (as a new version) Access: operator.",
+        "operationId": "postAgentsIdRollback",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/withdraw": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{amount} treasury ↔ agent transfer",
+        "description": "{amount} treasury ↔ agent transfer. Access: owner.",
+        "operationId": "postAgentsIdWithdraw",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/alerts": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Current alerts, recent alert history and where alerts are sent",
+        "description": "Current alerts, recent alert history and where alerts are sent. Access: viewer.",
+        "operationId": "getAlerts",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/api-keys": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "List / create {name, role} (key shown once)",
+        "description": "List / create {name, role} (key shown once) Access: owner.",
+        "operationId": "getApiKeys",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "List / create {name, role} (key shown once)",
+        "description": "List / create {name, role} (key shown once) Access: owner.",
+        "operationId": "postApiKeys",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/api-keys/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Revoke",
+        "description": "Revoke. Access: owner.",
+        "operationId": "postApiKeysIdRevoke",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/audit": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Hash-chained audit records",
+        "description": "Hash-chained audit records. Access: auditor.",
+        "operationId": "getAudit",
+        "x-autonomix-role": "auditor",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/audit/export.json": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Evidence bundle: verification, audit log, journal",
+        "description": "Evidence bundle: verification, audit log, journal. Access: auditor.",
+        "operationId": "getAuditExportJson",
+        "x-autonomix-role": "auditor",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/audit/verify": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Recompute both chains and rebuild balances from the journal",
+        "description": "Recompute both chains and rebuild balances from the journal. Access: auditor.",
+        "operationId": "getAuditVerify",
+        "x-autonomix-role": "auditor",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/2fa/disable": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{password, code}; also removes recovery codes",
+        "description": "{password, code}; also removes recovery codes. Access: any user. Signed-in people only; API keys are refused.",
+        "operationId": "postAuth2faDisable",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/2fa/enable": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{code} from the app; turns two-factor sign-in on and returns {user, recoveryCodes}: ten single-use codes, shown once",
+        "description": "{code} from the app; turns two-factor sign-in on and returns {user, recoveryCodes}: ten single-use codes, shown once. Access: any user. Signed-in people only; API keys are refused.",
+        "operationId": "postAuth2faEnable",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/2fa/recovery-codes": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{password}; returns ten new recovery codes and retires the old ones",
+        "description": "{password}; returns ten new recovery codes and retires the old ones. Access: any user (not API keys). Signed-in people only; API keys are refused.",
+        "operationId": "postAuth2faRecoveryCodes",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/2fa/setup": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Returns {secret, uri} for an authenticator app; nothing changes until enabled",
+        "description": "Returns {secret, uri} for an authenticator app; nothing changes until enabled. Access: any user (not API keys). Signed-in people only; API keys are refused.",
+        "operationId": "postAuth2faSetup",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{email, password, code?}. With two-factor on, a missing or wrong code returns 401 {needsCode: true}. code may be a 6-…",
+        "description": "{email, password, code?}. With two-factor on, a missing or wrong code returns 401 {needsCode: true}. code may be a 6-digit authenticator code or a recovery code (works once) Access: public, rate limited.",
+        "operationId": "postAuthLogin",
+        "x-autonomix-role": "public",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Ends the session",
+        "description": "Ends the session. Access: any.",
+        "operationId": "postAuthLogout",
+        "x-autonomix-role": "public",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/password": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{current, next}; ends all sessions",
+        "description": "{current, next}; ends all sessions. Access: any user.",
+        "operationId": "postAuthPassword",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "New organization (tenant) and owner",
+        "description": "New organization (tenant) and owner. Access: public if `AUTONOMIX_ALLOW_SIGNUP=true`.",
+        "operationId": "postAuthRegister",
+        "x-autonomix-role": "public",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/sessions": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Your active sign-ins: {sessions: [{id, current, createdAt, lastSeenAt, expiresAt, userAgent, ip}]}",
+        "description": "Your active sign-ins: {sessions: [{id, current, createdAt, lastSeenAt, expiresAt, userAgent, ip}]}. Access: any user (not API keys). Signed-in people only; API keys are refused.",
+        "operationId": "getAuthSessions",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/sessions/end-others": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Signs out every other session of yours; returns {ended}",
+        "description": "Signs out every other session of yours; returns {ended}. Access: any user (not API keys). Signed-in people only; API keys are refused.",
+        "operationId": "postAuthSessionsEndOthers",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/sessions/{id}/end": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Signs out one of your other sessions; the one in use cannot be ended here",
+        "description": "Signs out one of your other sessions; the one in use cannot be ended here. Access: any user (not API keys). Signed-in people only; API keys are refused.",
+        "operationId": "postAuthSessionsIdEnd",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/setup": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{email, password, name?, orgName?} creates the first owner + workspace",
+        "description": "{email, password, name?, orgName?} creates the first owner + workspace. Access: public, once.",
+        "operationId": "postAuthSetup",
+        "x-autonomix-role": "public",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/status": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "needsSetup, signup flag, current user and organization",
+        "description": "needsSetup, signup flag, current user and organization. Access: public.",
+        "operationId": "getAuthStatus",
+        "x-autonomix-role": "public",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/backup": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Consistent SQLite snapshot download",
+        "description": "Consistent SQLite snapshot download. Access: owner.",
+        "operationId": "getBackup",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/benchmarks": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{shock, cycles, seeds}; returns results, does not change state",
+        "description": "{shock, cycles, seeds}; returns results, does not change state. Access: operator.",
+        "operationId": "postBenchmarks",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/checkpoints": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Signed checkpoints, the signing public key (or null) and where they are published",
+        "description": "Signed checkpoints, the signing public key (or null) and where they are published. Access: auditor.",
+        "operationId": "getCheckpoints",
+        "x-autonomix-role": "auditor",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Write a checkpoint now (refused if the chains do not verify)",
+        "description": "Write a checkpoint now (refused if the chains do not verify) Access: owner.",
+        "operationId": "postCheckpoints",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/contracts": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{parentId, childId, amount, deliverable, deadlineCycles?} escrowed subcontract",
+        "description": "{parentId, childId, amount, deliverable, deadlineCycles?} escrowed subcontract. Access: owner.",
+        "operationId": "postContracts",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/contracts/{id}/accept": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Release to child or return to parent",
+        "description": "Release to child or return to parent. Access: owner.",
+        "operationId": "postContractsIdAccept",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/contracts/{id}/dispute": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Release to child or return to parent",
+        "description": "Release to child or return to parent. Access: owner.",
+        "operationId": "postContractsIdDispute",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/freeze": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{reason?} emergency stop",
+        "description": "{reason?} emergency stop. Access: operator.",
+        "operationId": "postFreeze",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/grants/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{reason?}",
+        "description": "{reason?}. Access: owner.",
+        "operationId": "postGrantsIdRevoke",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Liveness, version, mode: simulation",
+        "description": "Liveness, version, mode: simulation. Access: public.",
+        "operationId": "getHealth",
+        "x-autonomix-role": "public",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/inquiries/{id}/decline": {
+      "post": {
+        "tags": [
+          "Public order page"
+        ],
+        "summary": "{reason}; the visitor is not emailed",
+        "description": "{reason}; the visitor is not emailed. Access: operator.",
+        "operationId": "postInquiriesIdDecline",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/inquiries/{id}/quote": {
+      "post": {
+        "tags": [
+          "Public order page"
+        ],
+        "summary": "Quote the request as a new job with its own customer link",
+        "description": "Quote the request as a new job with its own customer link. Access: operator.",
+        "operationId": "postInquiriesIdQuote",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intents/{id}/resolve": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "{outcome, actualCost, evidence} resolves an unknown outcome from provider records",
+        "description": "{outcome, actualCost, evidence} resolves an unknown outcome from provider records. Access: owner.",
+        "operationId": "postIntentsIdResolve",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs": {
+      "get": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Jobs without report text",
+        "description": "Jobs without report text. Access: viewer.",
+        "operationId": "getJobs",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "{customer, customerEmail?, brief: {question, tier?, template?, audience?, scope?, sections?}} (template: report, comp…",
+        "description": "{customer, customerEmail?, brief: {question, tier?, template?, audience?, scope?, sections?}} (template: report, competitor, market or vendor) quotes a job and issues its customer link. Refused (409) below the pilot's minimum worst-case margin. Access: operator.",
+        "operationId": "postJobs",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}": {
+      "get": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "One job with report text, checks and history",
+        "description": "One job with report text, checks and history. Access: viewer.",
+        "operationId": "getJobsId",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/accept": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Recognise revenue, or {reason} refund in full",
+        "description": "Recognise revenue, or {reason} refund in full. Access: operator.",
+        "operationId": "postJobsIdAccept",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/approve": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Human review; /revise takes {note}. Each decision charges the reviewer cost",
+        "description": "Human review; /revise takes {note}. Each decision charges the reviewer cost. Access: operator.",
+        "operationId": "postJobsIdApprove",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "{reason}; returns any held prepayment",
+        "description": "{reason}; returns any held prepayment. Access: operator.",
+        "operationId": "postJobsIdCancel",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/dispute": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Recognise revenue, or {reason} refund in full",
+        "description": "Recognise revenue, or {reason} refund in full. Access: operator.",
+        "operationId": "postJobsIdDispute",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/fund": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "{paymentRef, amount?} records the prepayment (held as a liability)",
+        "description": "{paymentRef, amount?} records the prepayment (held as a liability) Access: operator.",
+        "operationId": "postJobsIdFund",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/produce": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Reserves the worst case and runs one production attempt",
+        "description": "Reserves the worst case and runs one production attempt. Access: operator.",
+        "operationId": "postJobsIdProduce",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/report.md": {
+      "get": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Report download",
+        "description": "Report download. Access: viewer.",
+        "operationId": "getJobsIdReportMd",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/revise": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Human review; /revise takes {note}. Each decision charges the reviewer cost",
+        "description": "Human review; /revise takes {note}. Each decision charges the reviewer cost. Access: operator.",
+        "operationId": "postJobsIdRevise",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/journal": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Paged journal entries with hashes",
+        "description": "Paged journal entries with hashes. Access: viewer.",
+        "operationId": "getJournal",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/journal/export.csv": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Line-level debit/credit export (formula-injection safe)",
+        "description": "Line-level debit/credit export (formula-injection safe) Access: auditor.",
+        "operationId": "getJournalExportCsv",
+        "x-autonomix-role": "auditor",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/journal/{entryId}/reverse": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Reverse a manual adjustment or capital injection",
+        "description": "Reverse a manual adjustment or capital injection. Access: owner.",
+        "operationId": "postJournalEntryIdReverse",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/messages/send": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Sends queued customer emails now (normally automatic)",
+        "description": "Sends queued customer emails now (normally automatic) Access: operator.",
+        "operationId": "postMessagesSend",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/messages/{id}/resolve": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "{outcome}: for an unknown message sent, resend or drop; for a failed or blocked one resend or drop",
+        "description": "{outcome}: for an unknown message sent, resend or drop; for a failed or blocked one resend or drop. Access: operator.",
+        "operationId": "postMessagesIdResolve",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/metrics": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Prometheus text format",
+        "description": "Prometheus text format. Access: auditor or metrics token.",
+        "operationId": "getMetrics",
+        "x-autonomix-role": "auditor",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/order/{link}": {
+      "get": {
+        "tags": [
+          "Public order page"
+        ],
+        "summary": "Organization name, whether the page takes requests, templates and tiers with list prices and the Verified surcharge",
+        "description": "Organization name, whether the page takes requests, templates and tiers with list prices and the Verified surcharge.",
+        "operationId": "getOrderLink",
+        "x-autonomix-role": "public",
+        "security": [],
+        "parameters": [
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Public order page"
+        ],
+        "summary": "{customer, email, question, scope?, audience?, template, tier, factCheck} → 201 {number, message}. 404 for an unknown…",
+        "description": "{customer, email, question, scope?, audience?, template, tier, factCheck} → 201 {number, message}. 404 for an unknown link, 409 when the page is closed or the request repeats a waiting one, 429 when rate limited or 25 requests are waiting.",
+        "operationId": "postOrderLink",
+        "x-autonomix-role": "public",
+        "security": [],
+        "parameters": [
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/pilot": {
+      "get": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Pilot policy and totals, tier price list, which writer jobs will use (provider), payments (simulated or provider), ma…",
+        "description": "Pilot policy and totals, tier price list, which writer jobs will use (provider), payments (simulated or provider), mail ({adapter, live, host, publicUrl}) and the computed go-live readiness checklist. Access: viewer.",
+        "operationId": "getPilot",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/pilot/order-link": {
+      "post": {
+        "tags": [
+          "Public order page"
+        ],
+        "summary": "Create or replace the order link; {remove: true} removes it",
+        "description": "Create or replace the order link; {remove: true} removes it. Access: owner.",
+        "operationId": "postPilotOrderLink",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/pilot/settings": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Any of {enabled, agentId, minTier, totalBudget, maxJobCost, maxOpenJobs, maxAttempts, requireReview, reviewCosts: {br…",
+        "description": "Any of {enabled, agentId, minTier, totalBudget, maxJobCost, maxOpenJobs, maxAttempts, requireReview, reviewCosts: {brief?, standard?, deep?}, minMargin, liveProviderAllowed, notifyCustomers, rates}. reviewCost (one value for every tier) is still accepted. Saving rates records ratesReviewedAt. Access: owner.",
+        "operationId": "postPilotSettings",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/portal/{token}": {
+      "get": {
+        "tags": [
+          "Customer link (public, one job per link)"
+        ],
+        "summary": "Job status, price, payment and delivery state; the report once delivered",
+        "description": "Job status, price, payment and delivery state; the report once delivered.",
+        "operationId": "getPortalToken",
+        "x-autonomix-role": "public",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/portal/{token}/accept": {
+      "post": {
+        "tags": [
+          "Customer link (public, one job per link)"
+        ],
+        "summary": "Customer accepts the delivered report; revenue is recognised",
+        "description": "Customer accepts the delivered report; revenue is recognised.",
+        "operationId": "postPortalTokenAccept",
+        "x-autonomix-role": "public",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/portal/{token}/dispute": {
+      "post": {
+        "tags": [
+          "Customer link (public, one job per link)"
+        ],
+        "summary": "{reason}; full refund",
+        "description": "{reason}; full refund.",
+        "operationId": "postPortalTokenDispute",
+        "x-autonomix-role": "public",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/portal/{token}/pay": {
+      "post": {
+        "tags": [
+          "Customer link (public, one job per link)"
+        ],
+        "summary": "Sandbox only (no webhook secret configured): simulated payment through the same code path as the webhook",
+        "description": "Sandbox only (no webhook secret configured): simulated payment through the same code path as the webhook.",
+        "operationId": "postPortalTokenPay",
+        "x-autonomix-role": "public",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/proposals": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{agentId, title, description?, priceFactor?, costFactor?, qualityDelta?}",
+        "description": "{agentId, title, description?, priceFactor?, costFactor?, qualityDelta?}. Access: operator.",
+        "operationId": "postProposals",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/proposals/{id}/approve": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Approval requires a passing evaluation; deploys a canary",
+        "description": "Approval requires a passing evaluation; deploys a canary. Access: operator.",
+        "operationId": "postProposalsIdApprove",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/proposals/{id}/evaluate": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Approval requires a passing evaluation; deploys a canary",
+        "description": "Approval requires a passing evaluation; deploys a canary. Access: operator.",
+        "operationId": "postProposalsIdEvaluate",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/proposals/{id}/reject": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Approval requires a passing evaluation; deploys a canary",
+        "description": "Approval requires a passing evaluation; deploys a canary. Access: operator.",
+        "operationId": "postProposalsIdReject",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/ready": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Database readiness; adapter name; liveAdapters: false",
+        "description": "Database readiness; adapter name; liveAdapters: false. Access: public.",
+        "operationId": "getReady",
+        "x-autonomix-role": "public",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/reconcile": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Looks up every unknown outcome with the adapter",
+        "description": "Looks up every unknown outcome with the adapter. Access: operator.",
+        "operationId": "postReconcile",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/retainers": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "{customer, customerEmail?, brief, cadence: weekly\\",
+        "description": "{customer, customerEmail?, brief, cadence: weekly\\. Access: operator.",
+        "operationId": "postRetainers",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/retainers/issue": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Issues every due retainer job now (the scheduler also does this)",
+        "description": "Issues every due retainer job now (the scheduler also does this) Access: operator.",
+        "operationId": "postRetainersIssue",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/retainers/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Resuming never back-fills missed periods; cancelling leaves open jobs running",
+        "description": "Resuming never back-fills missed periods; cancelling leaves open jobs running. Access: operator.",
+        "operationId": "postRetainersIdCancel",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/retainers/{id}/pause": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Resuming never back-fills missed periods; cancelling leaves open jobs running",
+        "description": "Resuming never back-fills missed periods; cancelling leaves open jobs running. Access: operator.",
+        "operationId": "postRetainersIdPause",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/retainers/{id}/resume": {
+      "post": {
+        "tags": [
+          "Research-report pilot"
+        ],
+        "summary": "Resuming never back-fills missed periods; cancelling leaves open jobs running",
+        "description": "Resuming never back-fills missed periods; cancelling leaves open jobs running. Access: operator.",
+        "operationId": "postRetainersIdResume",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/scenarios": {
+      "get": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Market scenarios",
+        "description": "Market scenarios. Access: viewer.",
+        "operationId": "getScenarios",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Any of {reserveFloor, dailySpendLimit, maxUnknownExposure, cyclesPerDay, autopilotEnabled, autopilotIntervalSec}",
+        "description": "Any of {reserveFloor, dailySpendLimit, maxUnknownExposure, cyclesPerDay, autopilotEnabled, autopilotIntervalSec}. Access: owner.",
+        "operationId": "postSettings",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/simulate": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{scenario?, cycles? (1–50)} runs full intent cycles",
+        "description": "{scenario?, cycles? (1–50)} runs full intent cycles. Access: operator.",
+        "operationId": "postSimulate",
+        "x-autonomix-role": "operator",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/state": {
+      "get": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "Agents (with autonomy report), treasury, accounts, ledger tail, intents, grants, proposals, contracts, events, summary",
+        "description": "Agents (with autonomy report), treasury, accounts, ledger tail, intents, grants, proposals, contracts, events, summary. Access: viewer.",
+        "operationId": "getState",
+        "x-autonomix-role": "viewer",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/treasury/fund": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{amount, memo?} owner capital (equity, not revenue)",
+        "description": "{amount, memo?} owner capital (equity, not revenue) Access: owner.",
+        "operationId": "postTreasuryFund",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/unfreeze": {
+      "post": {
+        "tags": [
+          "Workspace and operations"
+        ],
+        "summary": "{reason} required",
+        "description": "{reason} required. Access: owner.",
+        "operationId": "postUnfreeze",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/users": {
+      "get": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "List / invite {email, name?, role} (returns a one-time temporary password)",
+        "description": "List / invite {email, name?, role} (returns a one-time temporary password) Access: owner.",
+        "operationId": "getUsers",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "List / invite {email, name?, role} (returns a one-time temporary password)",
+        "description": "List / invite {email, name?, role} (returns a one-time temporary password) Access: owner.",
+        "operationId": "postUsers",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/users/{id}": {
+      "patch": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "{role?, disabled?}; cannot change yourself; one active owner minimum",
+        "description": "{role?, disabled?}; cannot change yourself; one active owner minimum. Access: owner.",
+        "operationId": "patchUsersId",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/reset-2fa": {
+      "post": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "For a lost authenticator and recovery codes: removes two-factor and signs the person out everywhere; not for yourself",
+        "description": "For a lost authenticator and recovery codes: removes two-factor and signs the person out everywhere; not for yourself. Access: owner (not API keys). Signed-in people only; API keys are refused.",
+        "operationId": "postUsersIdReset2fa",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/reset-password": {
+      "post": {
+        "tags": [
+          "Ledger, audit and administration"
+        ],
+        "summary": "Issues a one-time temporary password and signs the person out everywhere; not for yourself",
+        "description": "Issues a one-time temporary password and signs the person out everywhere; not for yourself. Access: owner (not API keys). Signed-in people only; API keys are refused.",
+        "operationId": "postUsersIdResetPassword",
+        "x-autonomix-role": "owner",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/webhooks/payments": {
+      "post": {
+        "tags": [
+          "Payment webhook"
+        ],
+        "summary": "payment.succeeded funds the referenced job once; retries are acknowledged with duplicate: true",
+        "description": "payment.succeeded funds the referenced job once; retries are acknowledged with duplicate: true. Access: `Autonomix-Signature` HMAC (see [PAYMENTS.md](PAYMENTS.md)).",
+        "operationId": "postWebhooksPayments",
+        "x-autonomix-role": "public",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    }
+  }
+}

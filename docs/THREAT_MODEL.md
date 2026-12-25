@@ -1,4 +1,4 @@
-# Threat model (v1.4)
+# Threat model (v1.5)
 
 This lists what Autonomix protects, from whom, and how. Controls marked **implemented** are in the code and tested; **gap** marks known limits.
 
@@ -25,13 +25,14 @@ This lists what Autonomix protects, from whom, and how. Controls marked **implem
 
 | Threat | Response |
 | --- | --- |
-| Stolen session or password | scrypt hashes, two-factor sign-in, login rate limit, sessions revocable by sign-out. **Gap:** no self-service account recovery; no single sign-on. |
+| Stolen session or password | scrypt hashes, two-factor sign-in with single-use recovery codes (stored as hashes), login rate limit; each person sees their sign-ins and can end the others; owners can reset another member's password or two-factor; every such change is in the audit chain. **Gap:** no single sign-on; a sole owner who loses everything needs a backup restore. |
 | Leaked customer link | Acts on one job only; the link can pay, accept or dispute but not read other jobs or change prices. Rotate by cancelling and re-quoting. |
 | Forged payment event | Rejected without the shared secret; wrong amounts and late payments refused. |
 | Spam through the order page | No email is sent before an operator quotes; per-IP limit; at most 25 requests waiting; duplicates refused. |
 | Runaway spend | Worst-case reservation, per-job, agent, workspace and pilot caps, margin floor, circuit breakers, emergency stop, pilot auto-pause on overrun. |
 | Double spend after a crash | Results are saved before recording; in-flight calls become unknown, never retried blindly. |
 | An agent widening its own power | No API path exists; permission matrix in `core/permissions.js` is tested. |
+| A rogue owner quietly granting access | Adding members, role changes, resets and API keys are written to the hash-chained audit log, which is covered by signed checkpoints, so they cannot be removed later without detection. |
 | Operator rewriting history | Append-only triggers, hash chains, signed checkpoints published outside. **Gap:** an operator who controls the server, the key and the only published copy can still withhold checkpoints; a public timestamping service would close this. |
 | Prompt injection through sources | Fact check and human review before delivery; the writer has no tools that move money or change permissions. **Gap:** checks cannot prove sources are true. |
 | Secret exposure | Secrets come from the environment and are never stored in the database or logs; email text never contains customer-link secrets. |
