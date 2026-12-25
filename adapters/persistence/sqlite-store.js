@@ -266,12 +266,12 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
       if (!u || !ok || u.disabled) return null;
       if (u.totp_secret) {
         if (code === undefined || code === '') return { needsCode: true };
-        // A recovery code (16 letters and digits) works once, in place of an authenticator code.
-        const recovery = normalizeRecovery(code);
-        if (recovery.length === 16) {
-          const stored = u.recovery_codes ? JSON.parse(u.recovery_codes) : [];
-          const left = stored.filter(h => h !== sha256(recovery));
-          if (left.length === stored.length) return { needsCode: true, invalid: true };
+        // A recovery code works once, in place of an authenticator code. It is recognised only by matching
+        // one of the stored hashes, never by its shape, so no client-chosen format can pick a weaker path.
+        const stored = u.recovery_codes ? JSON.parse(u.recovery_codes) : [];
+        const match = stored.indexOf(sha256(normalizeRecovery(code)));
+        if (match !== -1) {
+          const left = stored.filter((_, i) => i !== match);
           return tx(() => {
             if (!q.useRecovery.run(JSON.stringify(left), u.id, u.recovery_codes).changes) return { needsCode: true, invalid: true };
             accessRecord(u.org_id, u.email, 'recovery-code-used', { target: u.email, remaining: left.length });
