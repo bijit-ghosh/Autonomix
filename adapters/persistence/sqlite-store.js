@@ -36,7 +36,7 @@ function validEmail(email) {
   return v;
 }
 
-const MIGRATIONS = [
+export const MIGRATIONS = [
   // v1 is the original single-row snapshot table; kept so older databases open.
   db => db.exec('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL)'),
   db => db.exec(`
@@ -70,7 +70,26 @@ const MIGRATIONS = [
     CREATE TABLE alert_log (org_id TEXT NOT NULL, key TEXT NOT NULL, severity TEXT NOT NULL, area TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
       opened_at TEXT NOT NULL, resolved_at TEXT, open_sent_at TEXT, resolved_sent_at TEXT, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, PRIMARY KEY (org_id, key));
   `),
+  // v5 (1.5): two-factor recovery codes (stored as hashes) and session details so people can see and end their sign-ins.
+  db => db.exec(`
+    ALTER TABLE users ADD COLUMN recovery_codes TEXT;
+    ALTER TABLE sessions ADD COLUMN user_agent TEXT;
+    ALTER TABLE sessions ADD COLUMN ip TEXT;
+    ALTER TABLE sessions ADD COLUMN last_seen INTEGER;
+  `),
 ];
+
+const RECOVERY_CODES = 10;
+const RECOVERY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+/** 16 characters from a 31-letter alphabet (about 79 bits), shown as four groups of four. */
+function recoveryCode() {
+  const bytes = randomBytes(32);
+  let out = '';
+  for (const b of bytes) { if (b >= 248) continue; out += RECOVERY_ALPHABET[b % 31]; if (out.length === 16) break; }
+  return out.length === 16 ? out.match(/.{4}/g).join('-') : recoveryCode();
+}
+const normalizeRecovery = code => String(code ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const SESSION_TOUCH_MS = 5 * 60 * 1000;
 
 export function createStore(path = 'data/autonomix.sqlite', { now = () => new Date().toISOString(), id = randomUUID } = {}) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -98,8 +117,14 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     setRole: db.prepare('UPDATE users SET role = ? WHERE id = ? AND org_id = ?'),
     setDisabled: db.prepare('UPDATE users SET disabled = ? WHERE id = ? AND org_id = ?'),
     setPassword: db.prepare('UPDATE users SET password_hash = ? WHERE id = ?'),
-    insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'),
-    session: db.prepare('SELECT s.expires_at, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'),
+    insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at, user_agent, ip, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    sessionsByUser: db.prepare('SELECT token_hash, created_at, user_agent, ip, last_seen, expires_at FROM sessions WHERE user_id = ? AND expires_at >= ? ORDER BY created_at DESC'),
+    touchSession: db.prepare('UPDATE sessions SET last_seen = ? WHERE token_hash = ?'),
+    deleteOtherSessions: db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?'),
+    deleteUserSession: db.prepare('DELETE FROM sessions WHERE user_id = ? AND substr(token_hash, 1, 16) = ? AND token_hash <> ?'),
+    setRecovery: db.prepare('UPDATE users SET recovery_codes = ? WHERE id = ?'),
+    useRecovery: db.prepare('UPDATE users SET recovery_codes = ? WHERE id = ? AND recovery_codes = ?'),
+    session: db.prepare('SELECT s.expires_at, s.last_seen, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'),
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
     deleteUserSessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
     purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at < ?'),
@@ -123,7 +148,7 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     legacy: db.prepare('SELECT body FROM state WHERE id = 1'),
     setTotpPending: db.prepare('UPDATE users SET totp_pending = ? WHERE id = ?'),
     enableTotp: db.prepare('UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last = ? WHERE id = ?'),
-    disableTotp: db.prepare('UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last = -1 WHERE id = ?'),
+    disableTotp: db.prepare('UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last = -1, recovery_codes = NULL WHERE id = ?'),
     setTotpLast: db.prepare('UPDATE users SET totp_last = ? WHERE id = ? AND totp_last < ?'),
     ownersWithTotp: db.prepare("SELECT COUNT(*) AS n FROM users WHERE org_id = ? AND role = 'owner' AND disabled = 0 AND totp_secret IS NOT NULL"),
     saveResult: db.prepare('INSERT OR IGNORE INTO provider_results (org_id, intent_id, adapter, body, created_at) VALUES (?, ?, ?, ?, ?)'),
@@ -173,7 +198,15 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     return JSON.parse(row.body);
   }
 
-  function publicUser(u) { return u && { id: u.id, orgId: u.org_id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled, twoFactor: Boolean(u.totp_secret) }; }
+  /** Writes a sign-in or membership change to the organization's audit chain, inside the caller's transaction. */
+  function accessRecord(orgId, by, event, detail = {}) {
+    const result = engine.mutate(readState(orgId), 'recordAccess', { event, ...detail }, { kind: 'identity', label: by || 'identity' });
+    q.updateWorkspace.run(JSON.stringify(result.state), now(), orgId);
+    appendRecords(orgId, result.journal, result.audit);
+  }
+  const recoveryLeft = u => { try { return u?.recovery_codes ? JSON.parse(u.recovery_codes).length : 0; } catch { return 0; } };
+
+  function publicUser(u) { return u && { id: u.id, orgId: u.org_id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled, twoFactor: Boolean(u.totp_secret), recoveryCodesLeft: u.totp_secret ? recoveryLeft(u) : 0 }; }
 
   // A v1 single-snapshot sandbox is preserved untouched in its legacy table; the first
   // organization starts from a fresh journaled workspace and records that the archive exists.
@@ -233,6 +266,18 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
       if (!u || !ok || u.disabled) return null;
       if (u.totp_secret) {
         if (code === undefined || code === '') return { needsCode: true };
+        // A recovery code works once, in place of an authenticator code. It is recognised only by matching
+        // one of the stored hashes, never by its shape, so no client-chosen format can pick a weaker path.
+        const stored = u.recovery_codes ? JSON.parse(u.recovery_codes) : [];
+        const match = stored.indexOf(sha256(normalizeRecovery(code)));
+        if (match !== -1) {
+          const left = stored.filter((_, i) => i !== match);
+          return tx(() => {
+            if (!q.useRecovery.run(JSON.stringify(left), u.id, u.recovery_codes).changes) return { needsCode: true, invalid: true };
+            accessRecord(u.org_id, u.email, 'recovery-code-used', { target: u.email, remaining: left.length });
+            return { user: publicUser(q.userById.get(u.id)), usedRecoveryCode: true };
+          });
+        }
         const counter = verifyTotp(u.totp_secret, String(code), { lastCounter: u.totp_last });
         // A code is accepted once: the update only succeeds if no newer code was used in between.
         if (counter === null || !q.setTotpLast.run(counter, u.id, counter).changes) return { needsCode: true, invalid: true };
@@ -252,16 +297,36 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
       if (!u?.totp_pending) throw new DomainError('Start two-factor setup first.', 409);
       const counter = verifyTotp(u.totp_pending, String(code ?? ''));
       if (counter === null) throw new DomainError('That code is not valid. Check the time on your device and try the current code.', 400);
-      q.enableTotp.run(counter, userId);
-      return publicUser(q.userById.get(userId));
+      const codes = Array.from({ length: RECOVERY_CODES }, recoveryCode);
+      return tx(() => {
+        q.enableTotp.run(counter, userId);
+        q.setRecovery.run(JSON.stringify(codes.map(c => sha256(normalizeRecovery(c)))), userId);
+        accessRecord(u.org_id, u.email, 'two-factor-on', { target: u.email });
+        return { user: publicUser(q.userById.get(userId)), recoveryCodes: codes };
+      });
+    },
+    /** Replaces the recovery codes. Needs the password, so a borrowed session alone cannot do it. */
+    newRecoveryCodes(userId, password) {
+      const u = q.userById.get(userId);
+      if (!u?.totp_secret) throw new DomainError('Turn on two-factor sign-in first.', 409);
+      if (!checkPassword(typeof password === 'string' ? password : '', u.password_hash)) throw new DomainError('Current password is incorrect.', 403);
+      const codes = Array.from({ length: RECOVERY_CODES }, recoveryCode);
+      return tx(() => {
+        q.setRecovery.run(JSON.stringify(codes.map(c => sha256(normalizeRecovery(c)))), userId);
+        accessRecord(u.org_id, u.email, 'recovery-codes-created', { target: u.email, count: codes.length });
+        return { recoveryCodes: codes, user: publicUser(q.userById.get(userId)) };
+      });
     },
     disableTwoFactor(userId, password, code) {
       const u = q.userById.get(userId);
       if (!u?.totp_secret) throw new DomainError('Two-factor sign-in is not on.', 409);
       if (!checkPassword(typeof password === 'string' ? password : '', u.password_hash)) throw new DomainError('Current password is incorrect.', 403);
       if (verifyTotp(u.totp_secret, String(code ?? ''), { lastCounter: u.totp_last }) === null) throw new DomainError('That code is not valid.', 400);
-      q.disableTotp.run(userId);
-      return publicUser(q.userById.get(userId));
+      return tx(() => {
+        q.disableTotp.run(userId);
+        accessRecord(u.org_id, u.email, 'two-factor-off', { target: u.email });
+        return publicUser(q.userById.get(userId));
+      });
     },
     ownersWithTwoFactor: orgId => q.ownersWithTotp.get(orgId).n,
     /** Saved before the result is recorded, so a crash in between does not lose a finished external call. */
@@ -269,46 +334,108 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     providerResult(orgId, intentId) { const row = q.result.get(orgId, intentId); return row ? JSON.parse(row.body) : null; },
     /** Records a webhook event id; returns false if it was already seen (a provider retry). */
     firstWebhookDelivery(provider, eventId, orgId) { return q.insertWebhook.run(provider, eventId, orgId, now()).changes === 1; },
-    createSession(userId) {
+    createSession(userId, { userAgent = null, ip = null } = {}) {
       const token = randomBytes(32).toString('base64url');
       q.purgeSessions.run(Date.now());
-      q.insertSession.run(sha256(token), userId, Date.now() + SESSION_TTL_MS, now());
+      q.insertSession.run(sha256(token), userId, Date.now() + SESSION_TTL_MS, now(), typeof userAgent === 'string' ? userAgent.slice(0, 200) : null, typeof ip === 'string' ? ip.slice(0, 64) : null, Date.now());
       return { token, expiresAt: Date.now() + SESSION_TTL_MS };
     },
     sessionUser(token) {
       if (typeof token !== 'string' || !token) return null;
-      const row = q.session.get(sha256(token));
+      const hash = sha256(token);
+      const row = q.session.get(hash);
       if (!row || row.expires_at < Date.now() || row.disabled) return null;
+      if (!row.last_seen || Date.now() - row.last_seen > SESSION_TOUCH_MS) q.touchSession.run(Date.now(), hash);
       return publicUser(row);
+    },
+    /** A person's own active sessions. The id is a prefix of the token's hash: it identifies, but cannot rebuild, the token. */
+    listSessions(userId, currentToken) {
+      const current = typeof currentToken === 'string' && currentToken ? sha256(currentToken) : null;
+      return q.sessionsByUser.all(userId, Date.now()).map(r => ({ id: r.token_hash.slice(0, 16), current: r.token_hash === current, createdAt: r.created_at,
+        lastSeenAt: r.last_seen ? new Date(r.last_seen).toISOString() : null, expiresAt: new Date(r.expires_at).toISOString(), userAgent: r.user_agent, ip: r.ip }));
+    },
+    /** Ends one of the person's other sessions, or all of them (sessionId omitted). The current session is never ended here. */
+    endSessions(userId, currentToken, sessionId) {
+      const u = q.userById.get(userId);
+      if (!u) throw new DomainError('User not found.', 404);
+      const current = typeof currentToken === 'string' && currentToken ? sha256(currentToken) : '';
+      if (sessionId !== undefined && !/^[0-9a-f]{16}$/.test(String(sessionId))) throw new DomainError('Session not found.', 404);
+      return tx(() => {
+        const ended = sessionId === undefined ? q.deleteOtherSessions.run(userId, current).changes : q.deleteUserSession.run(userId, sessionId, current).changes;
+        if (sessionId !== undefined && !ended) throw new DomainError('Session not found, or it is the one you are using.', 404);
+        if (ended) accessRecord(u.org_id, u.email, 'sessions-revoked', { target: u.email, count: ended });
+        return { ended };
+      });
     },
     deleteSession(token) { if (token) q.deleteSession.run(sha256(token)); },
     listUsers: orgId => q.usersByOrg.all(orgId).map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role, disabled: !!u.disabled, twoFactor: !!u.two_factor, createdAt: u.created_at })),
-    createUser(orgId, { email, name, role }) {
+    createUser(orgId, { email, name, role }, by) {
       const e = validEmail(email);
       if (!ROLES.includes(role)) throw new DomainError(`Role must be one of: ${ROLES.join(', ')}.`);
       if (q.userByEmail.get(e)) throw new DomainError('That email is already registered.', 409);
       const temporaryPassword = randomBytes(12).toString('base64url');
       const userId = id();
-      q.insertUser.run(userId, orgId, e, typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : e.split('@')[0], role, hashPassword(temporaryPassword), now());
-      return { user: publicUser(q.userById.get(userId)), temporaryPassword };
+      return tx(() => {
+        q.insertUser.run(userId, orgId, e, typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : e.split('@')[0], role, hashPassword(temporaryPassword), now());
+        accessRecord(orgId, by, 'member-added', { target: e, role });
+        return { user: publicUser(q.userById.get(userId)), temporaryPassword };
+      });
     },
-    updateUser(orgId, userId, { role, disabled }, actingUserId) {
+    updateUser(orgId, userId, { role, disabled }, actingUserId, by) {
       const u = q.userById.get(userId);
       if (!u || u.org_id !== orgId) throw new DomainError('User not found.', 404);
       if (userId === actingUserId) throw new DomainError('You cannot change your own role or access.', 409);
       return tx(() => {
-        if (role !== undefined) { if (!ROLES.includes(role)) throw new DomainError(`Role must be one of: ${ROLES.join(', ')}.`); q.setRole.run(role, userId, orgId); }
-        if (disabled !== undefined) { q.setDisabled.run(disabled ? 1 : 0, userId, orgId); if (disabled) q.deleteUserSessions.run(userId); }
+        if (role !== undefined) {
+          if (!ROLES.includes(role)) throw new DomainError(`Role must be one of: ${ROLES.join(', ')}.`);
+          q.setRole.run(role, userId, orgId);
+          if (role !== u.role) accessRecord(orgId, by, 'role-changed', { target: u.email, from: u.role, to: role });
+        }
+        if (disabled !== undefined) {
+          q.setDisabled.run(disabled ? 1 : 0, userId, orgId);
+          if (disabled) q.deleteUserSessions.run(userId);
+          if (Boolean(disabled) !== Boolean(u.disabled)) accessRecord(orgId, by, disabled ? 'member-disabled' : 'member-enabled', { target: u.email });
+        }
         const owners = q.usersByOrg.all(orgId).filter(x => x.role === 'owner' && !x.disabled).length;
         if (!owners) throw new DomainError('An organization must keep at least one active owner.', 409);
+        return publicUser(q.userById.get(userId));
+      });
+    },
+    /** An owner's recovery path for a member who forgot their password: a new temporary password, all sessions ended. */
+    resetPassword(orgId, userId, actingUserId, by) {
+      const u = q.userById.get(userId);
+      if (!u || u.org_id !== orgId) throw new DomainError('User not found.', 404);
+      if (userId === actingUserId) throw new DomainError('Use "Change password" for your own account.', 409);
+      const temporaryPassword = randomBytes(12).toString('base64url');
+      return tx(() => {
+        q.setPassword.run(hashPassword(temporaryPassword), userId);
+        q.deleteUserSessions.run(userId);
+        accessRecord(orgId, by, 'password-reset', { target: u.email });
+        return { user: publicUser(q.userById.get(userId)), temporaryPassword };
+      });
+    },
+    /** An owner's recovery path for a member who lost their authenticator and recovery codes. Ends their sessions. */
+    resetTwoFactor(orgId, userId, actingUserId, by) {
+      const u = q.userById.get(userId);
+      if (!u || u.org_id !== orgId) throw new DomainError('User not found.', 404);
+      if (userId === actingUserId) throw new DomainError('Another owner must reset your two-factor sign-in.', 409);
+      if (!u.totp_secret) throw new DomainError('Two-factor sign-in is not on for this person.', 409);
+      return tx(() => {
+        q.disableTotp.run(userId);
+        q.deleteUserSessions.run(userId);
+        accessRecord(orgId, by, 'two-factor-reset', { target: u.email });
         return publicUser(q.userById.get(userId));
       });
     },
     changePassword(userId, current, next) {
       const u = q.userById.get(userId);
       if (!u || !checkPassword(typeof current === 'string' ? current : '', u.password_hash)) throw new DomainError('Current password is incorrect.', 403);
-      q.setPassword.run(hashPassword(validPassword(next)), userId);
-      q.deleteUserSessions.run(userId);
+      const hash = hashPassword(validPassword(next));
+      tx(() => {
+        q.setPassword.run(hash, userId);
+        q.deleteUserSessions.run(userId);
+        accessRecord(u.org_id, u.email, 'password-changed', { target: u.email });
+      });
     },
     createApiKey(orgId, { name, role }, createdBy) {
       const label = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : '';
@@ -316,15 +443,24 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
       if (!['viewer', 'auditor', 'operator'].includes(role)) throw new DomainError('API keys may be viewer, auditor or operator; owner authority requires an interactive user.');
       const key = `axk_${randomBytes(24).toString('base64url')}`;
       const keyId = id();
-      q.insertKey.run(keyId, orgId, label, role, sha256(key), key.slice(0, 10), createdBy, now());
-      return { key, id: keyId, name: label, role };
+      return tx(() => {
+        q.insertKey.run(keyId, orgId, label, role, sha256(key), key.slice(0, 10), createdBy, now());
+        accessRecord(orgId, createdBy, 'api-key-created', { name: label, role });
+        return { key, id: keyId, name: label, role };
+      });
     },
     apiKeyPrincipal(key) {
       const row = typeof key === 'string' && key.startsWith('axk_') ? q.keyByHash.get(sha256(key)) : null;
       return row ? { id: `key:${row.id}`, orgId: row.org_id, email: null, name: `API key ${row.name}`, role: row.role, apiKey: true } : null;
     },
     listApiKeys: orgId => q.keysByOrg.all(orgId),
-    revokeApiKey(orgId, keyId) { if (!q.revokeKey.run(now(), keyId, orgId).changes) throw new DomainError('API key not found or already revoked.', 404); },
+    revokeApiKey(orgId, keyId, by) {
+      tx(() => {
+        if (!q.revokeKey.run(now(), keyId, orgId).changes) throw new DomainError('API key not found or already revoked.', 404);
+        const row = q.keysByOrg.all(orgId).find(k => k.id === keyId);
+        accessRecord(orgId, by, 'api-key-revoked', { name: row?.name || keyId });
+      });
+    },
     org: orgId => q.orgById.get(orgId),
 
     // ---- workspace ----------------------------------------------------------

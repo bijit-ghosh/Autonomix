@@ -33,7 +33,11 @@ Read [repository structure](docs/REPOSITORY_STRUCTURE.md), [architecture](docs/A
 ## Before you open a pull request
 
 ```bash
-npm test
+npm run lint
+```
+
+```bash
+npm run coverage
 ```
 
 ```bash
@@ -45,7 +49,8 @@ npx playwright install chromium && npm run test:e2e
 ```
 
 - Add tests for new rules, especially the rejection paths: a refused quote, a breached cap, a forged webhook, a role that must not pass.
-- Keep existing API behaviour, or document the change in [API.md](docs/API.md) and the [changelog](CHANGELOG.md).
+- Keep existing API behaviour, or document the change in [API.md](docs/API.md) and the [changelog](CHANGELOG.md). Every route needs a row in `API.md`; then run `npm run openapi`.
+- Coverage must stay above the floor (95% lines, 80% branches, 88% functions).
 - Schema changes go in a new numbered migration in `sqlite-store.js`, with an upgrade test from the previous version.
 - Update the docs your change makes untrue. Architecture diagrams use the pinned diagram-design skill (see AGENTS.md).
 - Never commit credentials, private keys, `.env` files, databases, `dist/`, `node_modules/` or customer data.

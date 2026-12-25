@@ -273,6 +273,26 @@ export function createEngine({ now, id }) {
   }
 
   // ---- actions --------------------------------------------------------------
+  // Sign-in and membership changes, written to the audit chain by the identity store. Details are
+  // fixed per event type so no secret (password, code, key) can be recorded by mistake.
+  const ACCESS_EVENTS = {
+    'member-added': d => `${d.target} added as ${d.role}.`,
+    'role-changed': d => `${d.target}: role changed from ${d.from} to ${d.to}.`,
+    'member-disabled': d => `${d.target} disabled; their sessions were signed out.`,
+    'member-enabled': d => `${d.target} enabled.`,
+    'password-changed': d => `${d.target} changed their password; all their sessions were signed out.`,
+    'password-reset': d => `${d.target}: password reset by an owner; a temporary password was issued and their sessions were signed out.`,
+    'two-factor-on': d => `${d.target} turned on two-factor sign-in.`,
+    'two-factor-off': d => `${d.target} turned off two-factor sign-in.`,
+    'two-factor-reset': d => `${d.target}: two-factor sign-in removed by an owner (lost authenticator); their sessions were signed out.`,
+    'recovery-codes-created': d => `${d.target} created a new set of ${d.count} recovery codes; earlier codes stopped working.`,
+    'recovery-code-used': d => `${d.target} signed in with a recovery code; ${d.remaining} left.`,
+    'sessions-revoked': d => `${d.target} signed out ${d.count} other session${d.count === 1 ? '' : 's'}.`,
+    'api-key-created': d => `API key "${d.name}" (${d.role}) created.`,
+    'api-key-revoked': d => `API key "${d.name}" revoked.`,
+  };
+  const ACCESS_FIELDS = ['target', 'role', 'from', 'to', 'count', 'remaining', 'name'];
+
   const actions = {
     create(s, ctx, p) {
       const name = text(p.name, 'Agent name', 60);
@@ -778,6 +798,16 @@ export function createEngine({ now, id }) {
       const q = inquiryOf(s, p.inquiryId);
       q.status = 'declined'; q.declineReason = text(p.reason, 'Reason', 200); q.updatedAt = now();
       event(s, ctx, 'pilot', `Order request Q${q.number} (${q.customer}) declined by ${ctx.actorLabel}: ${q.declineReason}.`, { inquiryId: q.id });
+    },
+    recordAccess(s, ctx, p) {
+      const describe = ACCESS_EVENTS[p.event];
+      if (!describe) throw new DomainError('Unknown access event.');
+      const data = { event: p.event };
+      for (const f of ACCESS_FIELDS) if (p[f] !== undefined) {
+        if (typeof p[f] === 'number') data[f] = intIn(p[f], f, 0, 1000);
+        else data[f] = text(p[f], f, 200);
+      }
+      event(s, ctx, 'security', describe(data), data);
     },
     resolveUnknown(s, ctx, p) {
       const intent = s.intents.find(i => i.id === p.intentId);

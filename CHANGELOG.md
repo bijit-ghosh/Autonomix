@@ -1,12 +1,37 @@
 # Changelog
 
-## Unreleased: documentation and repository
+## 1.5.0 — 2026-12-25
+
+Account recovery, an audited identity trail, a stronger evidence checker, and the engineering checks a mature repository runs on every change. Database migration v5 runs automatically; earlier databases upgrade in place (tested).
+
+### Account recovery and sessions
+- **Recovery codes:** turning on two-factor sign-in shows ten single-use codes once. Each signs you in once in place of an authenticator code. A new set needs your password and retires the old one. Codes are stored as hashes.
+- **Owner-led resets:** an owner can issue a member a temporary password, or remove a lost authenticator. Both sign the person out everywhere. Neither works on yourself, and API keys cannot do either.
+- **Where you're signed in:** each person sees their sessions (device, address, when signed in, last active) and can end any other session, or all of them at once.
+
+### Audit
+- Every identity change is now a `security` record in the hash-chained audit log: members added, role changes, disabling and enabling, password changes and resets, two-factor on, off and reset, recovery codes created and used, sessions ended, API keys created and revoked. Before 1.5 these went to the process log only. Only the identity store can write these records, from a fixed list with fixed fields, so no secret can be recorded.
+
+### Evidence checker
+- `npm run evidence:verify` now names withheld records ("signed 12 entries but the export has 11"). It checks that checkpoint 1 links to the genesis and that sequence numbers are consecutive. It fails cleanly on malformed checkpoints and on files that are not evidence exports, instead of crashing. Branch coverage went from 44% to 93%.
+
+### Security fix
+- The metrics token is now compared in constant time.
+
+### Engineering
+- ESLint in CI, with a rule that fails the build if `core/` imports anything outside `core/`, or reads the clock, randomness, the network or the process.
+- A coverage floor in CI: 95% lines, 80% branches, 88% functions. Today: 98.5%, 84.5%, 91.7%.
+- CodeQL security scanning on every pull request and weekly.
+- `docs/openapi.json` (OpenAPI 3.1, 91 operations) is generated from the routes and roles in `server/app.js` and the descriptions in `docs/API.md`. A test fails if the file is stale, if a route is undocumented, or if the docs name a different role from the one the server checks.
+- Dependency updates: Vite 8, @vitejs/plugin-react 6, concurrently 10, Playwright 1.66, lucide-react 1.x, GitHub Actions v7.
+- Removed unused imports and variables across the UI and tests.
+
+### Documentation and repository
 
 - **Interactive architecture.** `docs/diagrams/architecture.html` is a 7-step tour of the system map with a component reference table (where each part lives, the rules it keeps, what tests it). `architecture-job.html` walks through a paid research job in 8 steps, with failure handling. Both work by keyboard, show the complete figure without JavaScript or motion, and have static SVG copies. The stale v0.1 `runtime.html` is retired.
 - **README rewritten:** screenshots, badges, quick start, feature and status tables, configuration, testing and a documentation map. Corrected the claim that the ledger is not double-entry.
 - **New docs:** documentation index, glossary, FAQ, troubleshooting, threat model; architecture and repository structure updated to 1.4.
 - **Community files:** SECURITY, CODE_OF_CONDUCT, SUPPORT, CITATION, issue forms, pull request template, Dependabot, `.editorconfig`, `.nvmrc`, an expanded CONTRIBUTING.
-- No runtime code changed.
 
 ## 1.4.0 — 2026-12-23
 

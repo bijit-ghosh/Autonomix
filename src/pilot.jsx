@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { BadgeCheck, CheckCircle2, Circle, CircleAlert, Copy, Download, ExternalLink, FileSearch, Inbox, Link2, Mail, Plus, Repeat, ShieldCheck, XCircle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BadgeCheck, CheckCircle2, Circle, Copy, Download, ExternalLink, FileSearch, Link2, Mail, Plus, Repeat, ShieldCheck, XCircle } from 'lucide-react';
 import { api, can, usd, pct, time } from './api.js';
 import { Panel, Stat, Badge, Empty, FormModal } from './ui.jsx';
 

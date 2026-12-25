@@ -10,9 +10,9 @@ Autonomix separates business decisions from provider integrations and from the a
 
 | Layer | Implemented | Target, not yet implemented |
 | --- | --- | --- |
-| Console/API | React console and API: organizations, roles, API keys, two-factor sign-in, rate limits, CSP, emergency stop, metrics, alerts; customer link and public order page | Single sign-on, streaming telemetry |
+| Console/API | React console and API: organizations, roles, API keys, two-factor sign-in with recovery codes, owner-led resets, session management, identity changes in the audit chain, rate limits, CSP, emergency stop, metrics, alerts; customer link and public order page | Single sign-on, streaming telemetry |
 | Domain | `core/engine.js`: journal postings, durable intents, breakers, grants, canaries, escrow; `core/research.js`: quotes, margin floor, nine automatic checks, the Verified claim check; truthfulness check on customer emails; `core/alerts.js` | Truthfulness checks for outbound channels beyond email |
-| Persistence | Migrated SQLite schema (v1–v4): users, sessions, keys, per-org snapshots, append-only hash-chained journal and audit, signed checkpoints, alert delivery log | Server database for horizontal scale; a public timestamping service |
+| Persistence | Migrated SQLite schema (v1–v5): users, sessions with device details, keys, recovery codes (hashed), per-org snapshots, append-only hash-chained journal and audit, signed checkpoints, alert delivery log | Server database for horizontal scale; a public timestamping service |
 | Execution | Async runtime: reserve → dispatch → save result → record in separate transactions, timeouts to unknown, crash recovery, autopilot, retainers, alert and checkpoint schedule | Workers in separate processes |
 | Adapters | Simulated and Claude research writers; simulated and HTTPS mailers; HMAC alert webhook; Ed25519 checkpoint signer; authenticator codes; simulated market with conformance checks | A specific payment provider SDK; an isolated hardware signer |
 | Autonomy | Evaluator wired to owner-signed, version-bound, expiring grants with automatic demotion; T2+ requires live evidence | Live evidence ingestion for T2/T3 |
@@ -72,7 +72,7 @@ flowchart LR
 
 Arrows point from caller to callee. Nothing in `core/` points outward.
 
-`server/index.js` composes the runtime. `core/` imports nothing outside `core/`; clocks and IDs are injected. The runtime wraps the reservation, dispatch and outcome recording in separate transactions so the adapter call happens outside any database transaction. `server/economy.js`, `server/store.js` and `core/economy.js` remain compatibility exports.
+`server/index.js` composes the runtime. `core/` imports nothing outside `core/`; clocks and IDs are injected. ESLint enforces this in CI (`eslint.config.js`). The runtime wraps the reservation, dispatch and outcome recording in separate transactions so the adapter call happens outside any database transaction. `server/economy.js`, `server/store.js` and `core/economy.js` remain compatibility exports.
 
 ## Data ownership and authority
 

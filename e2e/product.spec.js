@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { hotp, counterAt } from '../adapters/identity/totp.js';
 
 const OWNER = { email: 'owner@autonomix.test', password: 'e2e-owner-password' };
 test.describe.configure({ mode: 'serial' });
@@ -347,6 +348,73 @@ test('owner invites a viewer who can read but not operate', async ({ page, brows
   await expect(viewer.getByRole('button', { name: 'Create agent' })).toHaveCount(0);
   expect((await viewer.request.post('/api/simulate', { data: {} })).status()).toBe(403);
   await context.close();
+});
+
+test('account recovery: two-factor with recovery codes, session sign-out, and an owner reset', async ({ page, browser }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Invite user' }).click();
+  const invite = page.getByRole('dialog', { name: 'Invite user' });
+  await invite.getByLabel('Email').fill('ops@autonomix.test');
+  await invite.getByLabel('Role').selectOption('operator');
+  await invite.getByRole('button', { name: 'Create user' }).click();
+  const password = (await page.locator('code.secret').textContent()).split('temporary password: ')[1];
+
+  const signInAs = async (target, code) => {
+    await target.goto('/');
+    await target.getByLabel('Email').fill('ops@autonomix.test');
+    await target.getByLabel('Password').fill(password);
+    await target.getByRole('button', { name: 'Sign in' }).click();
+    if (code) {
+      await target.getByLabel('Authentication code').fill(code);
+      await target.getByRole('button', { name: 'Sign in' }).click();
+    }
+    await expect(target.getByRole('heading', { name: 'Your agents. Their economy.' })).toBeVisible();
+  };
+
+  // The operator turns on two-factor and is shown ten recovery codes once.
+  const laptop = await (await browser.newContext()).newPage();
+  await signInAs(laptop);
+  await laptop.getByRole('button', { name: 'Settings' }).click();
+  await laptop.getByRole('button', { name: 'Turn on two-factor sign-in' }).click();
+  const key = (await laptop.getByLabel('Setup key').textContent()).replace(/\s/g, '');
+  await laptop.getByLabel('Code from the app').fill(hotp(key, counterAt()));
+  await laptop.getByRole('button', { name: 'Turn on', exact: true }).click();
+  const codes = laptop.getByRole('region', { name: 'Recovery codes' });
+  await expect(codes.getByText('They are shown once.')).toBeVisible();
+  const list = await codes.locator('code').allTextContents();
+  expect(list).toHaveLength(10);
+  await codes.getByRole('button', { name: 'I saved them' }).click();
+  await expect(laptop.getByText('10 recovery codes left.')).toBeVisible();
+  await expect(laptop.getByRole('table', { name: 'Your sessions' }).getByText('this device')).toBeVisible();
+
+  // Phone lost: a recovery code signs in on a new device, once.
+  const otherContext = await browser.newContext();
+  const borrowed = await otherContext.newPage();
+  await signInAs(borrowed, list[0]);
+
+  // Back on the laptop, the person sees two sign-ins and ends the other one.
+  await laptop.reload();
+  await laptop.getByRole('button', { name: 'Settings' }).click();
+  await expect(laptop.getByText('9 recovery codes left.')).toBeVisible();
+  await expect(laptop.getByRole('table', { name: 'Your sessions' }).locator('tbody tr')).toHaveCount(2);
+  await laptop.getByRole('button', { name: 'Sign out other sessions' }).click();
+  await expect(laptop.getByRole('table', { name: 'Your sessions' }).locator('tbody tr')).toHaveCount(1);
+  expect((await borrowed.request.get('/api/state')).status()).toBe(401);
+  await otherContext.close();
+
+  // Lost authenticator and codes: an owner resets two-factor, which signs the person out everywhere.
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const row = page.getByRole('row').filter({ hasText: 'ops@autonomix.test' });
+  await row.getByRole('button', { name: 'Reset two-factor' }).click();
+  await page.getByRole('dialog', { name: /Reset two-factor/ }).getByRole('button', { name: 'Reset two-factor' }).click();
+  await expect(row.getByRole('button', { name: 'Reset two-factor' })).toHaveCount(0);
+  expect((await laptop.request.get('/api/state')).status()).toBe(401);
+  const audit = await api(page, 'audit?limit=50');
+  const events = audit.body.filter(r => r.type === 'security').map(r => r.data.event);
+  for (const e of ['member-added', 'two-factor-on', 'recovery-code-used', 'sessions-revoked', 'two-factor-reset']) expect(events).toContain(e);
+  await laptop.context().close();
 });
 
 test('mobile layout keeps navigation and dialogs usable without overflow', async ({ browser }) => {

@@ -74,6 +74,10 @@ tr.clickable{cursor:pointer}tr.clickable:hover td{background:#1c1d21}tr.selected
 .readiness li small{color:#8a8f99;font-size:12px}
 .twofactor{display:flex;flex-direction:column;gap:10px;margin-top:14px;align-items:flex-start}
 .twofactor .secret{font-size:15px;letter-spacing:.08em}
+.recovery{display:flex;flex-direction:column;gap:10px;align-items:flex-start;padding:14px;border:1px solid rgba(201,239,138,.35);border-radius:10px;background:rgba(201,239,138,.05)}
+.recovery-codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:6px 20px;width:100%;margin:0;padding-left:26px;font-variant-numeric:tabular-nums}
+.recovery-codes code{font-size:13px;letter-spacing:.02em;white-space:nowrap}
+.form-field small{display:block;margin-top:8px;line-height:1.4}
 /* Customer page: light, standalone */
 .portal{min-height:100vh;background:#f3f4ee;color:#2a2e35;padding:32px 20px 48px;display:flex;flex-direction:column;align-items:center;gap:18px;font-family:Inter,system-ui,sans-serif}
 .portal .brand-name{color:#121417;font-size:18px}

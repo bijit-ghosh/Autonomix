@@ -1,6 +1,6 @@
 import express from 'express';
 import { resolve, join } from 'node:path';
-import { randomUUID, randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createStore } from './store.js';
@@ -9,7 +9,7 @@ import { hasRole } from '../core/permissions.js';
 import { runBenchmark } from '../core/evaluation.js';
 import { SCENARIOS } from '../core/market.js';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 const WEBHOOK_TOLERANCE_SEC = 300;
 const COOKIE = 'ax_session';
 
@@ -96,6 +96,10 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   };
   const actor = req => ({ kind: 'user', id: req.principal.id, role: req.principal.role, label: req.principal.email || req.principal.name });
   const setCookie = (res, token, maxAgeMs) => res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: cfg.secureCookies, path: '/', maxAge: maxAgeMs });
+  // Constant-time comparison of two secrets of any length (both are hashed first, so lengths do not leak).
+  const sameSecret = (a, b) => timingSafeEqual(createHash('sha256').update(String(a)).digest(), createHash('sha256').update(String(b)).digest());
+  const sessionInfo = req => ({ userAgent: req.get('user-agent') || null, ip: req.ip || null });
+  const by = req => req.principal.email || req.principal.name;
   const wrap = fn => async (req, res, next) => { try { await fn(req, res); } catch (error) { next(error); } };
 
   // ---- public ------------------------------------------------------------------
@@ -104,7 +108,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   app.get('/api/auth/status', (req, res) => res.json({ needsSetup: store.needsSetup(), allowSignup: cfg.allowSignup, user: req.principal || null, org: req.principal ? { id: req.principal.orgId, name: store.org(req.principal.orgId)?.name } : null }));
   app.post('/api/auth/setup', wrap((req, res) => {
     const user = store.setupOwner(req.body || {});
-    const session = store.createSession(user.id);
+    const session = store.createSession(user.id, sessionInfo(req));
     setCookie(res, session.token, session.expiresAt - Date.now());
     log('info', 'setup_completed', { user: user.id });
     res.status(201).json({ user });
@@ -112,7 +116,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   app.post('/api/auth/register', wrap((req, res) => {
     if (!cfg.allowSignup) return res.status(403).json({ error: 'Self-service signup is disabled on this deployment.' });
     const user = store.createOrganization(req.body || {});
-    const session = store.createSession(user.id);
+    const session = store.createSession(user.id, sessionInfo(req));
     setCookie(res, session.token, session.expiresAt - Date.now());
     res.status(201).json({ user });
   }));
@@ -127,7 +131,8 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
       return res.status(401).json({ error: result.invalid ? 'That authentication code is not valid.' : 'Enter the code from your authenticator app.', needsCode: true });
     }
     const user = result.user;
-    const session = store.createSession(user.id);
+    if (result.usedRecoveryCode) log('warn', 'login_recovery_code', { user: user.id, left: user.recoveryCodesLeft });
+    const session = store.createSession(user.id, sessionInfo(req));
     setCookie(res, session.token, session.expiresAt - Date.now());
     res.json({ user });
   }));
@@ -141,7 +146,13 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   // Two-factor sign-in (authenticator app codes). API keys have no interactive sign-in.
   const interactive = (req, res, next) => req.principal.apiKey ? res.status(403).json({ error: 'API keys cannot change sign-in settings.' }) : next();
   app.post('/api/auth/2fa/setup', need('viewer'), interactive, wrap((req, res) => res.json(store.beginTwoFactor(req.principal.id))));
-  app.post('/api/auth/2fa/enable', need('viewer'), interactive, wrap((req, res) => { const user = store.enableTwoFactor(req.principal.id, req.body?.code); log('info', 'two_factor_enabled', { user: user.id }); res.json({ user }); }));
+  app.post('/api/auth/2fa/enable', need('viewer'), interactive, wrap((req, res) => { const r = store.enableTwoFactor(req.principal.id, req.body?.code); log('info', 'two_factor_enabled', { user: r.user.id }); res.json(r); }));
+  // Recovery codes: ten single-use codes shown once, for signing in without the authenticator app.
+  app.post('/api/auth/2fa/recovery-codes', need('viewer'), interactive, wrap((req, res) => { const r = store.newRecoveryCodes(req.principal.id, req.body?.password); log('warn', 'recovery_codes_created', { user: req.principal.id }); res.json(r); }));
+  // A person's own sign-ins: see them, and end the ones they do not recognise.
+  app.get('/api/auth/sessions', need('viewer'), interactive, (req, res) => res.json({ sessions: store.listSessions(req.principal.id, req.sessionToken) }));
+  app.post('/api/auth/sessions/end-others', need('viewer'), interactive, wrap((req, res) => res.json(store.endSessions(req.principal.id, req.sessionToken))));
+  app.post('/api/auth/sessions/:id/end', need('viewer'), interactive, wrap((req, res) => res.json(store.endSessions(req.principal.id, req.sessionToken, req.params.id))));
   app.post('/api/auth/2fa/disable', need('viewer'), interactive, wrap((req, res) => { const user = store.disableTwoFactor(req.principal.id, req.body?.password, req.body?.code); log('warn', 'two_factor_disabled', { user: user.id }); res.json({ user }); }));
 
   // ---- customer link (public, token-authorised) ------------------------------------
@@ -371,11 +382,15 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
 
   // ---- administration ------------------------------------------------------------
   app.get('/api/users', need('owner'), (req, res) => res.json(store.listUsers(org(req))));
-  app.post('/api/users', need('owner'), wrap((req, res) => res.status(201).json(store.createUser(org(req), req.body || {}))));
-  app.patch('/api/users/:id', need('owner'), wrap((req, res) => res.json(store.updateUser(org(req), req.params.id, req.body || {}, req.principal.id))));
+  app.post('/api/users', need('owner'), wrap((req, res) => res.status(201).json(store.createUser(org(req), req.body || {}, by(req)))));
+  app.patch('/api/users/:id', need('owner'), wrap((req, res) => res.json(store.updateUser(org(req), req.params.id, req.body || {}, req.principal.id, by(req)))));
+  // Account recovery for members: an owner issues a temporary password, or removes a lost authenticator.
+  // API keys cannot do either: both need an interactive owner.
+  app.post('/api/users/:id/reset-password', need('owner'), interactive, wrap((req, res) => { const r = store.resetPassword(org(req), req.params.id, req.principal.id, by(req)); log('warn', 'password_reset', { user: req.params.id, by: req.principal.id }); res.json(r); }));
+  app.post('/api/users/:id/reset-2fa', need('owner'), interactive, wrap((req, res) => { const user = store.resetTwoFactor(org(req), req.params.id, req.principal.id, by(req)); log('warn', 'two_factor_reset', { user: req.params.id, by: req.principal.id }); res.json({ user }); }));
   app.get('/api/api-keys', need('owner'), (req, res) => res.json(store.listApiKeys(org(req))));
-  app.post('/api/api-keys', need('owner'), wrap((req, res) => res.status(201).json(store.createApiKey(org(req), req.body || {}, req.principal.email))));
-  app.post('/api/api-keys/:id/revoke', need('owner'), wrap((req, res) => { store.revokeApiKey(org(req), req.params.id); res.json({ ok: true }); }));
+  app.post('/api/api-keys', need('owner'), wrap((req, res) => res.status(201).json(store.createApiKey(org(req), req.body || {}, by(req)))));
+  app.post('/api/api-keys/:id/revoke', need('owner'), wrap((req, res) => { store.revokeApiKey(org(req), req.params.id, by(req)); res.json({ ok: true }); }));
   app.get('/api/backup', need('owner'), wrap((req, res) => {
     const dir = mkdtempSync(join(tmpdir(), 'autonomix-backup-'));
     const file = join(dir, 'backup.sqlite');
@@ -384,7 +399,7 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   }));
   app.get('/api/metrics', (req, res) => {
     const bearer = (req.get('authorization') || '').replace(/^Bearer /, '');
-    if (!(cfg.metricsToken && bearer === cfg.metricsToken) && !(req.principal && hasRole(req.principal.role, 'auditor'))) return res.status(401).json({ error: 'Metrics require an auditor session or the metrics token.' });
+    if (!(cfg.metricsToken && sameSecret(bearer, cfg.metricsToken)) && !(req.principal && hasRole(req.principal.role, 'auditor'))) return res.status(401).json({ error: 'Metrics require an auditor session or the metrics token.' });
     const lines = [
       '# TYPE autonomix_http_requests_total counter', `autonomix_http_requests_total ${requestStats.total}`,
       '# TYPE autonomix_http_errors_total counter', `autonomix_http_errors_total ${requestStats.errors}`,

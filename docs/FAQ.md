@@ -22,7 +22,11 @@ Not yet. It runs as one process with one SQLite file. The store interface is the
 Set `AUTONOMIX_CHECKPOINT_KEY` so daily checkpoints are signed, publish them through the alert webhook, and give auditors the public key. They run `npm run evidence:verify` on an export. See [alerts and checkpoints](ALERTS_AND_CHECKPOINTS.md).
 
 ### I lost my password or authenticator. How do I recover?
-Another owner in the same organization can add you again with a new temporary password. There is no self-service reset or recovery code yet; a sole owner who loses access needs server access to restore a backup. Turn on two-factor sign-in for at least two owners.
+- **Lost your phone?** Sign in with one of the ten recovery codes you saved when you turned two-factor on. Each works once; create a new set in Settings → Your account.
+- **Lost the phone and the codes, or forgot your password?** Another owner opens Settings → People and chooses *Reset two-factor* or *Reset password*. Both sign you out everywhere and are recorded in the audit log.
+- **The only owner, and locked out?** Nobody inside the product can help, by design. Restore from a backup with server access. Keep at least two owners, each with two-factor and saved recovery codes.
+
+There is no email-based self-service reset, because staff email is not configured for sign-in.
 
 ### Which model does the live writer use?
 `claude-opus-5-5` unless `AUTONOMIX_RESEARCH_MODEL` says otherwise. `AUTONOMIX_CHECKER_MODEL` can choose a different model for the Verified check.
