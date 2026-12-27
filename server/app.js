@@ -9,7 +9,7 @@ import { hasRole } from '../core/permissions.js';
 import { runBenchmark } from '../core/evaluation.js';
 import { SCENARIOS } from '../core/market.js';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 const WEBHOOK_TOLERANCE_SEC = 300;
 const COOKIE = 'ax_session';
 
@@ -105,7 +105,8 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   // ---- public ------------------------------------------------------------------
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: 'simulation', version: VERSION }));
   app.get('/api/ready', (_req, res) => { try { store.ping(); res.json({ status: 'ready', adapter: rt.adapter.name, liveAdapters: false, liveResearchConfigured: Boolean(rt.liveResearchConfigured) }); } catch { res.status(503).json({ status: 'unavailable' }); } });
-  app.get('/api/auth/status', (req, res) => res.json({ needsSetup: store.needsSetup(), allowSignup: cfg.allowSignup, user: req.principal || null, org: req.principal ? { id: req.principal.orgId, name: store.org(req.principal.orgId)?.name } : null }));
+  const emailReset = () => Boolean(rt.mail.live && rt.mail.publicUrl);
+  app.get('/api/auth/status', (req, res) => res.json({ needsSetup: store.needsSetup(), allowSignup: cfg.allowSignup, passwordResetByEmail: emailReset(), user: req.principal || null, org: req.principal ? { id: req.principal.orgId, name: store.org(req.principal.orgId)?.name } : null }));
   app.post('/api/auth/setup', wrap((req, res) => {
     const user = store.setupOwner(req.body || {});
     const session = store.createSession(user.id, sessionInfo(req));
@@ -135,6 +136,32 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
     const session = store.createSession(user.id, sessionInfo(req));
     setCookie(res, session.token, session.expiresAt - Date.now());
     res.json({ user });
+  }));
+  // Password reset by email. Offered only when a real email service and the public URL are configured.
+  // The answer is the same whether or not the address has an account, so it reveals nothing.
+  app.post('/api/auth/forgot', wrap(async (req, res) => {
+    if (!emailReset()) return res.status(404).json({ error: 'Password reset by email is not set up on this server. Ask an owner to reset your password.' });
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 200) : '';
+    for (const key of [`forgot|${req.ip}`, `forgot|${email}`]) {
+      const r = loginLimit(key);
+      if (!r.allowed) { res.set('Retry-After', String(r.retryAfter)); return res.status(429).json({ error: 'Too many reset requests. Try again shortly.' }); }
+    }
+    const reset = email ? store.requestPasswordReset(email) : null;
+    if (reset) {
+      const link = `${rt.mail.publicUrl.replace(/\/+$/, '')}/reset#${reset.token}`;
+      const text = `Hello${reset.name ? ` ${reset.name}` : ''},\n\nSomeone asked to reset the password for ${reset.email} on Autonomix. To choose a new password, open this link within 30 minutes:\n\n${link}\n\nThe link works once. If two-factor sign-in is on, you will still need your authenticator app or a recovery code.\nIf you did not ask for this, ignore this email: your password stays the same.\n`;
+      // Not awaited, so the answer takes the same time whether or not an email is sent.
+      rt.accountEmail({ id: `reset-${randomUUID()}`, to: reset.email, subject: 'Reset your Autonomix password', text })
+        .then(r => { if (r.outcome !== 'sent') log('warn', 'password_reset_mail_not_sent', { outcome: r.outcome }); });
+    }
+    res.json({ ok: true, message: 'If that email belongs to an account, a reset link is on its way. It works once, for 30 minutes.' });
+  }));
+  app.post('/api/auth/reset', wrap((req, res) => {
+    const r = loginLimit(`reset|${req.ip}`);
+    if (!r.allowed) { res.set('Retry-After', String(r.retryAfter)); return res.status(429).json({ error: 'Too many attempts. Try again shortly.' }); }
+    const user = store.completePasswordReset(req.body?.token, req.body?.password);
+    log('warn', 'password_reset_by_email', { user: user.id });
+    res.json({ ok: true, twoFactor: user.twoFactor });
   }));
   app.post('/api/auth/logout', (req, res) => { store.deleteSession(req.sessionToken); res.clearCookie(COOKIE, { path: '/' }); res.json({ ok: true }); });
   app.post('/api/auth/password', need('viewer'), wrap((req, res) => {
@@ -399,7 +426,10 @@ export function createApp({ store = createStore(':memory:'), runtime, serveStati
   }));
   app.get('/api/metrics', (req, res) => {
     const bearer = (req.get('authorization') || '').replace(/^Bearer /, '');
-    if (!(cfg.metricsToken && sameSecret(bearer, cfg.metricsToken)) && !(req.principal && hasRole(req.principal.role, 'auditor'))) return res.status(401).json({ error: 'Metrics require an auditor session or the metrics token.' });
+    if (!(cfg.metricsToken && sameSecret(bearer, cfg.metricsToken)) && !(req.principal && hasRole(req.principal.role, 'auditor'))) {
+      // Signed in without the role is 403; not signed in (or a wrong token) is 401.
+      return res.status(req.principal ? 403 : 401).json({ error: 'Metrics require an auditor session or the metrics token.' });
+    }
     const lines = [
       '# TYPE autonomix_http_requests_total counter', `autonomix_http_requests_total ${requestStats.total}`,
       '# TYPE autonomix_http_errors_total counter', `autonomix_http_errors_total ${requestStats.errors}`,

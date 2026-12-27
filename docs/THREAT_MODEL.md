@@ -1,4 +1,4 @@
-# Threat model (v1.5)
+# Threat model (v1.6)
 
 This lists what Autonomix protects, from whom, and how. Controls marked **implemented** are in the code and tested; **gap** marks known limits.
 
@@ -25,7 +25,7 @@ This lists what Autonomix protects, from whom, and how. Controls marked **implem
 
 | Threat | Response |
 | --- | --- |
-| Stolen session or password | scrypt hashes, two-factor sign-in with single-use recovery codes (stored as hashes), login rate limit; each person sees their sign-ins and can end the others; owners can reset another member's password or two-factor; every such change is in the audit chain. **Gap:** no single sign-on; a sole owner who loses everything needs a backup restore. |
+| Stolen session or password | scrypt hashes, two-factor sign-in with single-use recovery codes (stored as hashes), login rate limit; each person sees their sign-ins and can end the others; owners can reset another member's password or two-factor; password reset by email uses single-use, 30-minute links stored as hashes, answers identically for unknown addresses, is rate limited per address and per sender, never bypasses two-factor, and keeps the token in the link's fragment so it never reaches server logs; every such change is in the audit chain. **Gap:** no single sign-on; a sole owner who loses everything needs a backup restore. |
 | Leaked customer link | Acts on one job only; the link can pay, accept or dispute but not read other jobs or change prices. Rotate by cancelling and re-quoting. |
 | Forged payment event | Rejected without the shared secret; wrong amounts and late payments refused. |
 | Spam through the order page | No email is sent before an operator quotes; per-IP limit; at most 25 requests waiting; duplicates refused. |

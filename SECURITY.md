@@ -16,8 +16,8 @@ We aim to acknowledge a report within 3 working days and to agree a fix and disc
 
 | Version | Supported |
 | --- | --- |
-| 1.5.x | Yes |
-| < 1.5 | No: please upgrade (databases migrate in place) |
+| 1.6.x | Yes |
+| < 1.6 | No: please upgrade (databases migrate in place) |
 
 ## Scope
 

@@ -8,8 +8,8 @@ Agents do paid work, pay their own costs and earn wider permissions only from me
 [![CI](https://github.com/bijit-ghosh/autonomix/actions/workflows/ci.yml/badge.svg)](https://github.com/bijit-ghosh/autonomix/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-1.5.0-c9ef8a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-339933?logo=node.js&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-138%20unit%2FAPI%20%2B%2016%20browser-2e5aa8)
-![Coverage](https://img.shields.io/badge/line%20coverage-98.5%25-2e5aa8)
+![Tests](https://img.shields.io/badge/tests-151%20unit%2FAPI%20%2B%2017%20browser-2e5aa8)
+![Coverage](https://img.shields.io/badge/line%20coverage-98.7%25-2e5aa8)
 [![CodeQL](https://github.com/bijit-ghosh/autonomix/actions/workflows/codeql.yml/badge.svg)](https://github.com/bijit-ghosh/autonomix/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -56,7 +56,7 @@ Giving an AI agent a budget is easy. Knowing what it spent, why, whether it earn
 | **Autonomy** | T0 simulation → T1 micro-budget → T2 live commerce → T3 bounded delegation. Simulation evidence can reach T1 at most. Deterioration demotes automatically |
 | **Improvement** | Proposals evaluated on held-out data, approval gate, canary rollout, automatic and manual rollback, shock benchmarks across six market scenarios |
 | **Operations** | Alerts worked out from the workspace (and sent to a signed webhook), emergency stop, Prometheus metrics, JSON logs, health and readiness checks, backups, migrations, Docker and Render |
-| **Access** | Organizations, owner / operator / auditor / viewer roles, API keys, two-factor sign-in with recovery codes, owner-led password and two-factor resets, a sign-in list where people end sessions they don't recognise, every identity change in the audit chain, rate limits, strict security headers |
+| **Access** | Organizations, owner / operator / auditor / viewer roles, API keys, two-factor sign-in with recovery codes, owner-led password and two-factor resets, password reset by email, a sign-in list where people end sessions they don't recognise, every identity change in the audit chain, rate limits, strict security headers |
 
 <table>
 <tr>
@@ -140,7 +140,7 @@ All settings are environment variables; `.env.example` lists them with comments.
 | `AUTONOMIX_SECURE_COOKIES`, `AUTONOMIX_TRUST_PROXY` | Run behind HTTPS and a proxy | `false` |
 | `AUTONOMIX_RESEARCH_PROVIDER`, `AUTONOMIX_RESEARCH_MODEL`, `AUTONOMIX_CHECKER_MODEL` | Live Claude writer and fact checker (real spend) | off |
 | `AUTONOMIX_PAYMENT_WEBHOOK_SECRET` | Accept signed payment events | simulated payments |
-| `AUTONOMIX_EMAIL_API_URL`, `_KEY`, `_FROM`, `AUTONOMIX_PUBLIC_URL` | Real customer email | simulated email |
+| `AUTONOMIX_EMAIL_API_URL`, `_KEY`, `_FROM`, `AUTONOMIX_PUBLIC_URL` | Real customer email, and password reset by email for staff | simulated email; owners reset passwords |
 | `AUTONOMIX_ALERT_WEBHOOK_URL`, `_SECRET` | Send alerts and checkpoints outside the server | console only |
 | `AUTONOMIX_CHECKPOINT_KEY` | Ed25519 key from `npm run checkpoint:keygen` | unsigned checkpoints |
 
@@ -150,11 +150,11 @@ Keep keys and secrets in your host's secret manager, never in a file in the repo
 
 | Command | What it runs |
 | --- | --- |
-| `npm test` | 138 unit and API tests (`node:test`), covering ledger invariants, permissions, reconciliation, migrations, account recovery and tamper detection |
+| `npm test` | 151 unit and API tests (`node:test`), covering ledger invariants, permissions, reconciliation, migrations, account recovery and tamper detection, plus a sweep of every route with every role and malformed input |
 | `npm run coverage` | The same tests with a coverage floor (95% lines, 80% branches, 88% functions); CI runs this |
 | `npm run lint` | ESLint, including the rule that keeps `core/` free of I/O, clock and randomness |
 | `npm run build` | Production UI build (Vite) |
-| `npm run test:e2e` | 16 Playwright browser tests on desktop and mobile (run `npx playwright install chromium` first) |
+| `npm run test:e2e` | 17 Playwright browser tests on desktop and mobile (run `npx playwright install chromium` first) |
 | `npm run check` | Lint, unit tests, build and browser tests |
 | `npm run openapi` | Regenerates `docs/openapi.json` from the routes and `docs/API.md`; a test fails if it is stale |
 | `npm run evidence:verify -- evidence.json key.pem` | Offline check of an exported audit bundle |

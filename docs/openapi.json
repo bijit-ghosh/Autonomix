@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Autonomix HTTP API",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -937,6 +937,36 @@
         }
       }
     },
+    "/api/auth/forgot": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{email}. Emails a single-use link to choose a new password, valid for 30 minutes. Same answer whether or not the addr…",
+        "description": "{email}. Emails a single-use link to choose a new password, valid for 30 minutes. Same answer whether or not the address has an account. 404 when no real email service is configured (passwordResetByEmail in /auth/status says which) Access: public, rate limited.",
+        "operationId": "postAuthForgot",
+        "x-autonomix-role": "public",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/auth/login": {
       "post": {
         "tags": [
@@ -1048,6 +1078,36 @@
         "summary": "New organization (tenant) and owner",
         "description": "New organization (tenant) and owner. Access: public if `AUTONOMIX_ALLOW_SIGNUP=true`.",
         "operationId": "postAuthRegister",
+        "x-autonomix-role": "public",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The body shape is described in docs/API.md."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/reset": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "{token, password} from the emailed link (the token is in the link's # fragment). Sets the password, signs the person …",
+        "description": "{token, password} from the emailed link (the token is in the link's # fragment). Sets the password, signs the person out everywhere and retires the link; returns {twoFactor}. Two-factor sign-in stays on. Access: public, rate limited.",
+        "operationId": "postAuthReset",
         "x-autonomix-role": "public",
         "security": [],
         "requestBody": {

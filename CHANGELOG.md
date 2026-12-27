@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.6.0 — 2026-12-27
+
+Password reset by email, and a test that calls every route every way. Database migration v6 runs automatically.
+
+### Password reset by email
+- *Forgot your password?* on the sign-in page emails a link to choose a new password. It appears only when a real email service is configured (the same settings as customer email); otherwise owners reset passwords from Settings → People, as before.
+- The link works once, for 30 minutes. Only a hash of it is stored, and a newer request, a password change, an owner reset or disabling the member retires it.
+- The answer is identical whether or not the address has an account, the email is sent without making the answer wait, and requests are rate limited per address and per sender.
+- The token travels in the link's `#` fragment, which browsers never send to a server, and the page removes it from the address bar as soon as it has read it.
+- Using the link signs the person out everywhere. Two-factor sign-in stays on, so control of someone's inbox is not enough to get into their account.
+- Requests and completed resets are `security` records in the hash-chained audit log; the token never is.
+
+### Every route, every way in
+- New `server/sweep.test.js` reads the OpenAPI file and calls all 93 operations as the owner, with real and unknown ids and with empty, malformed and oversized bodies: over 700 requests, none may return a server error. It then checks that every non-public route refuses a caller with no session, and that each route admits or refuses each of the four roles exactly as documented.
+- **Fixed:** the sweep found that `GET /api/metrics` answered a signed-in viewer with 401 (not signed in) instead of 403 (not allowed).
+
+### Tests
+- 151 unit and API tests (from 138) and 17 browser tests (from 16). Coverage: 98.7% lines, 86.0% branches, 95.7% functions.
+- The reset flow was also run end to end in a browser against the real HTTP email adapter and a local stand-in email API.
+
 ## 1.5.0 — 2026-12-25
 
 Account recovery, an audited identity trail, a stronger evidence checker, and the engineering checks a mature repository runs on every change. Database migration v5 runs automatically; earlier databases upgrade in place (tested).

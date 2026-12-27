@@ -417,6 +417,25 @@ test('account recovery: two-factor with recovery codes, session sign-out, and an
   await laptop.context().close();
 });
 
+test('password reset page: clears the link from the address bar, checks the passwords, refuses a bad link', async ({ page }) => {
+  await page.goto('/reset#not-a-real-token-0000000000000000000000');
+  await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeVisible();
+  await expect(page).toHaveURL(/\/reset$/);
+  await page.getByLabel('New password', { exact: true }).fill('brand-new-password-2');
+  await page.getByLabel('Repeat new password').fill('different-password-3');
+  await page.getByRole('button', { name: 'Set new password' }).click();
+  await expect(page.getByRole('alert')).toHaveText('The two passwords do not match.');
+  await page.getByLabel('Repeat new password').fill('brand-new-password-2');
+  await page.getByRole('button', { name: 'Set new password' }).click();
+  await expect(page.getByRole('alert')).toContainText('not valid or has expired');
+  await page.goto('/reset');
+  await expect(page.getByRole('heading', { name: 'Reset link missing' })).toBeVisible();
+  // Without an email service the sign-in page does not offer a reset it cannot deliver.
+  await page.goto('/');
+  await expect(page.locator('#auth-title')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Forgot your password?' })).toHaveCount(0);
+});
+
 test('mobile layout keeps navigation and dialogs usable without overflow', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();

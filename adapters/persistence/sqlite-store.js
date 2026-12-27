@@ -77,6 +77,16 @@ export const MIGRATIONS = [
     ALTER TABLE sessions ADD COLUMN ip TEXT;
     ALTER TABLE sessions ADD COLUMN last_seen INTEGER;
   `),
+  // v6 (1.6): password reset by email. Only a hash of each single-use link is stored.
+  db => db.exec(`
+    CREATE TABLE password_resets (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX password_resets_user ON password_resets(user_id);
+  `),
 ];
 
 const RECOVERY_CODES = 10;
@@ -90,6 +100,7 @@ function recoveryCode() {
 }
 const normalizeRecovery = code => String(code ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const SESSION_TOUCH_MS = 5 * 60 * 1000;
+const RESET_TTL_MS = 30 * 60_000;
 
 export function createStore(path = 'data/autonomix.sqlite', { now = () => new Date().toISOString(), id = randomUUID } = {}) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -127,6 +138,10 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
     session: db.prepare('SELECT s.expires_at, s.last_seen, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'),
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
     deleteUserSessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
+    insertReset: db.prepare('INSERT INTO password_resets (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'),
+    resetByHash: db.prepare('SELECT r.*, u.email, u.org_id, u.disabled FROM password_resets r JOIN users u ON u.id = r.user_id WHERE r.token_hash = ?'),
+    deleteUserResets: db.prepare('DELETE FROM password_resets WHERE user_id = ?'),
+    purgeResets: db.prepare('DELETE FROM password_resets WHERE expires_at < ?'),
     purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at < ?'),
     insertKey: db.prepare('INSERT INTO api_keys (id, org_id, name, role, key_hash, prefix, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     keyByHash: db.prepare('SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL'),
@@ -393,7 +408,7 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
         }
         if (disabled !== undefined) {
           q.setDisabled.run(disabled ? 1 : 0, userId, orgId);
-          if (disabled) q.deleteUserSessions.run(userId);
+          if (disabled) { q.deleteUserSessions.run(userId); q.deleteUserResets.run(userId); }
           if (Boolean(disabled) !== Boolean(u.disabled)) accessRecord(orgId, by, disabled ? 'member-disabled' : 'member-enabled', { target: u.email });
         }
         const owners = q.usersByOrg.all(orgId).filter(x => x.role === 'owner' && !x.disabled).length;
@@ -410,6 +425,7 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
       return tx(() => {
         q.setPassword.run(hashPassword(temporaryPassword), userId);
         q.deleteUserSessions.run(userId);
+        q.deleteUserResets.run(userId);
         accessRecord(orgId, by, 'password-reset', { target: u.email });
         return { user: publicUser(q.userById.get(userId)), temporaryPassword };
       });
@@ -427,6 +443,37 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
         return publicUser(q.userById.get(userId));
       });
     },
+    /**
+     * Starts a password reset by email. Returns { token, email } to send, or null when there is nothing to
+     * send (unknown or disabled account). Callers must answer both cases the same way. A new request
+     * replaces any earlier link for that person. Links work once and expire after RESET_TTL_MS.
+     */
+    requestPasswordReset(email) {
+      const u = typeof email === 'string' ? q.userByEmail.get(email.trim().toLowerCase()) : null;
+      if (!u || u.disabled) return null;
+      const token = randomBytes(32).toString('base64url');
+      tx(() => {
+        q.purgeResets.run(Date.now());
+        q.deleteUserResets.run(u.id);
+        q.insertReset.run(sha256(token), u.id, Date.now() + RESET_TTL_MS, now());
+        accessRecord(u.org_id, u.email, 'password-reset-requested', { target: u.email });
+      });
+      return { token, email: u.email, name: u.name || '' };
+    },
+    /** Completes a reset: sets the password, ends every session and retires the link. Two-factor sign-in stays on. */
+    completePasswordReset(token, next) {
+      const row = typeof token === 'string' && token.length <= 100 ? q.resetByHash.get(sha256(token)) : null;
+      if (!row || row.expires_at < Date.now() || row.disabled) throw new DomainError('This reset link is not valid or has expired. Ask for a new one.', 400);
+      const hash = hashPassword(validPassword(next));
+      return tx(() => {
+        // Consume first: a link that was used meanwhile cannot set a second password.
+        if (!q.deleteUserResets.run(row.user_id).changes) throw new DomainError('This reset link is not valid or has expired. Ask for a new one.', 400);
+        q.setPassword.run(hash, row.user_id);
+        q.deleteUserSessions.run(row.user_id);
+        accessRecord(row.org_id, row.email, 'password-reset-by-email', { target: row.email });
+        return publicUser(q.userById.get(row.user_id));
+      });
+    },
     changePassword(userId, current, next) {
       const u = q.userById.get(userId);
       if (!u || !checkPassword(typeof current === 'string' ? current : '', u.password_hash)) throw new DomainError('Current password is incorrect.', 403);
@@ -434,6 +481,7 @@ export function createStore(path = 'data/autonomix.sqlite', { now = () => new Da
       tx(() => {
         q.setPassword.run(hash, userId);
         q.deleteUserSessions.run(userId);
+        q.deleteUserResets.run(userId);
         accessRecord(u.org_id, u.email, 'password-changed', { target: u.email });
       });
     },

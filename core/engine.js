@@ -281,6 +281,8 @@ export function createEngine({ now, id }) {
     'member-disabled': d => `${d.target} disabled; their sessions were signed out.`,
     'member-enabled': d => `${d.target} enabled.`,
     'password-changed': d => `${d.target} changed their password; all their sessions were signed out.`,
+    'password-reset-requested': d => `${d.target}: a password reset link was requested by email.`,
+    'password-reset-by-email': d => `${d.target} reset their password from an emailed link; all their sessions were signed out.`,
     'password-reset': d => `${d.target}: password reset by an owner; a temporary password was issued and their sessions were signed out.`,
     'two-factor-on': d => `${d.target} turned on two-factor sign-in.`,
     'two-factor-off': d => `${d.target} turned off two-factor sign-in.`,

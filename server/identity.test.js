@@ -227,7 +227,7 @@ test('a v4 database upgrades in place: existing people and sign-ins keep working
       assert.ok(store.authenticate('old@example.com', PASSWORD).user);
     } finally { store.close(); }
     const check = new DatabaseSync(path);
-    assert.deepEqual(check.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(r => r.version), [1, 2, 3, 4, 5]);
+    assert.deepEqual(check.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(r => r.version), [1, 2, 3, 4, 5, 6]);
     check.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

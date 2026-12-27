@@ -23,10 +23,11 @@ Set `AUTONOMIX_CHECKPOINT_KEY` so daily checkpoints are signed, publish them thr
 
 ### I lost my password or authenticator. How do I recover?
 - **Lost your phone?** Sign in with one of the ten recovery codes you saved when you turned two-factor on. Each works once; create a new set in Settings → Your account.
-- **Lost the phone and the codes, or forgot your password?** Another owner opens Settings → People and chooses *Reset two-factor* or *Reset password*. Both sign you out everywhere and are recorded in the audit log.
+- **Lost the phone and the codes?** Another owner opens Settings → People and chooses *Reset two-factor* or *Reset password*. Both sign you out everywhere and are recorded in the audit log.
+- **Forgot your password?** Choose *Forgot your password?* on the sign-in page. The link in the email works once, for 30 minutes, and signs you out everywhere once used. Two-factor sign-in stays on. The option appears only when the server has an email service configured.
 - **The only owner, and locked out?** Nobody inside the product can help, by design. Restore from a backup with server access. Keep at least two owners, each with two-factor and saved recovery codes.
 
-There is no email-based self-service reset, because staff email is not configured for sign-in.
+A password reset by email cannot get past two-factor sign-in: someone who controls your inbox still needs your authenticator or a recovery code.
 
 ### Which model does the live writer use?
 `claude-opus-5-5` unless `AUTONOMIX_RESEARCH_MODEL` says otherwise. `AUTONOMIX_CHECKER_MODEL` can choose a different model for the Verified check.

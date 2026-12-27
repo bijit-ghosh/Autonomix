@@ -44,6 +44,8 @@ All four must be set together, or none (the server refuses to start with a parti
 | `AUTONOMIX_EMAIL_FROM` | `Reports <reports@yourdomain.example>` (a sender your provider has verified) |
 | `AUTONOMIX_PUBLIC_URL` | `https://autonomix.yourdomain.example` |
 
+These settings also turn on **password reset by email** for staff (the *Forgot your password?* link on the sign-in page). Without them, owners reset passwords from Settings → People.
+
 The HTTP mailer sends `POST` with JSON `{ "from", "to": [address], "subject", "text" }`, `Authorization: Bearer <key>` and `Idempotency-Key: <message id>`. This is the request shape of common transactional email APIs (for example Resend's `/emails`). It is tested against a fake server only: send yourself a test job before using it with customers. For a provider with a different shape, add an adapter beside `adapters/notify/http-mailer.js`.
 
 ## Not done

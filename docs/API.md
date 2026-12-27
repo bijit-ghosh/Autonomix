@@ -1,4 +1,4 @@
-# HTTP API (v1.5)
+# HTTP API (v1.6)
 
 All routes are under `/api`. Money fields are integer USD cents. Mutations return the full presented workspace state unless noted. Errors return `{ "error": "message", "requestId": "…" }` (plus `details` for refused grants) with an appropriate status: 400 invalid input, 401 unauthenticated, 403 forbidden role or cross-origin write, 404 unknown resource, 409 invalid state transition, 413 oversized body (32 KiB limit), 423 workspace frozen, 429 rate limited.
 
@@ -14,6 +14,8 @@ Browser sessions use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` when `AUT
 | POST | `/auth/setup` | public, once | `{email, password, name?, orgName?}` creates the first owner + workspace |
 | POST | `/auth/register` | public if `AUTONOMIX_ALLOW_SIGNUP=true` | New organization (tenant) and owner |
 | POST | `/auth/login` | public, rate limited | `{email, password, code?}`. With two-factor on, a missing or wrong code returns 401 `{needsCode: true}`. `code` may be a 6-digit authenticator code or a recovery code (works once) |
+| POST | `/auth/forgot` | public, rate limited | `{email}`. Emails a single-use link to choose a new password, valid for 30 minutes. Same answer whether or not the address has an account. 404 when no real email service is configured (`passwordResetByEmail` in `/auth/status` says which) |
+| POST | `/auth/reset` | public, rate limited | `{token, password}` from the emailed link (the token is in the link's `#` fragment). Sets the password, signs the person out everywhere and retires the link; returns `{twoFactor}`. Two-factor sign-in stays on |
 | POST | `/auth/logout` | any | Ends the session |
 | POST | `/auth/password` | any user | `{current, next}`; ends all sessions |
 | POST | `/auth/2fa/setup` | any user (not API keys) | Returns `{secret, uri}` for an authenticator app; nothing changes until enabled |
