@@ -21,6 +21,8 @@ export const ACTION_ROLES = Object.freeze({
   sendMessage: 'operator', recordMessage: 'operator', resolveMessage: 'operator',
   // Public order page: the owner creates or rotates its link; operators quote or decline requests.
   setOrderLink: 'owner', submitInquiry: 'operator', quoteInquiry: 'operator', declineInquiry: 'operator',
+  // Sign-in and membership changes are written to the audit chain by the identity store only.
+  recordAccess: 'owner',
 });
 
 // Actions the background scheduler may run on its own; it never touches capital, policy or grants.
@@ -33,6 +35,9 @@ const PROVIDER_ACTIONS = new Set(['paymentReceived']);
 const CUSTOMER_ACTIONS = new Set(['customerAccept', 'customerDispute']);
 // A visitor to the public order page may only submit a request; it prices, charges and emails nothing.
 const PUBLIC_ACTIONS = new Set(['submitInquiry']);
+// The identity store records sign-in and membership changes; nothing else may write those records,
+// and the identity store may write nothing else.
+const IDENTITY_ACTIONS = new Set(['recordAccess']);
 
 export function hasRole(role, minimum) {
   return role in RANK && RANK[role] >= RANK[minimum];
@@ -46,6 +51,8 @@ export function authorizeAction(actor, action) {
   if (actor.kind === 'system') return SYSTEM_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'The scheduler cannot perform this action.' };
   if (actor.kind === 'provider') return PROVIDER_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'A payment provider can only confirm payments.' };
   if (actor.kind === 'public') return PUBLIC_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'The order page can only submit a request.' };
+  if (actor.kind === 'identity') return IDENTITY_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'The identity store can only record access changes.' };
+  if (IDENTITY_ACTIONS.has(action)) return { ok: false, status: 403, reason: 'Access records are written by the identity store only.' };
   if (actor.kind === 'customer') return CUSTOMER_ACTIONS.has(action) ? { ok: true } : { ok: false, status: 403, reason: 'A customer link can only accept or dispute a delivery.' };
   if (actor.kind !== 'user' || !hasRole(actor.role, minimum)) return { ok: false, status: 403, reason: `This action requires the ${minimum} role.` };
   return { ok: true };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BadgeCheck, CheckCircle2, LoaderCircle, ShieldCheck, Zap } from 'lucide-react';
 import { api, usd } from './api.js';
 

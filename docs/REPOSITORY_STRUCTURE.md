@@ -32,11 +32,12 @@ Autonomix/
 │   ├── app.js                    HTTP routes, auth, roles, security headers, webhooks, metrics, exports
 │   ├── runtime.js                Intent runtime, reconciliation, recovery, autopilot, alerts, checkpoints
 │   ├── checkpoint-verify.js      Offline evidence verifier
-│   └── *.test.js                 API, persistence, pilot, trust and compatibility tests
-├── scripts/                      checkpoint-keygen, verify-evidence
+│   └── *.test.js                 API, persistence, pilot, trust, identity, evidence, OpenAPI and compatibility tests
+├── scripts/                      checkpoint-keygen, verify-evidence, build-openapi
 ├── e2e/product.spec.js           Browser workflows (desktop and mobile)
 ├── docs/                         Guides, reference, ADRs, diagrams (docs/README.md is the index)
-├── .github/                      CI, issue and PR templates, Dependabot
+├── .github/                      CI, CodeQL, issue and PR templates, Dependabot
+├── eslint.config.js              Lint rules, including the core/ purity rule
 ├── Dockerfile, docker-compose.yml, render.yaml   Deployment
 └── AGENTS.md                     Contributor boundaries and economic invariants
 ```

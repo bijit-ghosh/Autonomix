@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Activity, ArrowUpRight, Bell, Bot, CircleDollarSign, Download, FileSignature, FlaskConical, Gauge, Pause, Play, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
 import { api, can, pct, time, usd } from './api.js';
 import { Badge, Empty, FormModal, Panel, Stat } from './ui.jsx';
@@ -70,7 +70,7 @@ function Proposals({ state, user, busy, act, setModal, only }) {
 function Events({ state, setView, limit }) {
   const shown = limit ? state.events.slice(0, limit) : state.events;
   return <Panel title="Activity stream" subtitle="Recent operational history (full hash-chained record in Audit)" action={limit && <button className="text-btn" onClick={() => setView('Audit')}>View all <ArrowUpRight size={13} /></button>}>
-    <div className="activity-list">{shown.map(e => <div className="activity" key={e.id}><span className={`activity-icon ${e.type}`}>{['policy', 'governance'].includes(e.type) ? <ShieldCheck size={12} /> : <Activity size={12} />}</span><div><p>{e.message}</p><small>#{e.seq} · {e.type} · {e.actor} · {time(e.createdAt)}</small></div></div>)}</div>
+    <div className="activity-list">{shown.map(e => <div className="activity" key={e.id}><span className={`activity-icon ${e.type}`}>{['policy', 'governance', 'security'].includes(e.type) ? <ShieldCheck size={12} /> : <Activity size={12} />}</span><div><p>{e.message}</p><small>#{e.seq} · {e.type} · {e.actor} · {time(e.createdAt)}</small></div></div>)}</div>
   </Panel>;
 }
 
@@ -330,7 +330,7 @@ function Checkpoints({ user, setError, state }) {
 }
 
 export function Settings(ctx) {
-  const { state, user, busy, act, setModal, setError, notify } = ctx;
+  const { state, user, busy, act, setModal, setError } = ctx;
   const [users, setUsers] = useState([]), [keys, setKeys] = useState([]), [secret, setSecret] = useState(null);
   const reload = () => { if (can(user, 'owner')) { api('users').then(setUsers).catch(e => setError(e.message)); api('api-keys').then(setKeys).catch(e => setError(e.message)); } };
   useEffect(reload, [user]);
@@ -342,13 +342,18 @@ export function Settings(ctx) {
         <div className="kv capital-body"><span>Reserve floor</span><b>{usd(state.settings.reserveFloor)}</b><span>Workspace daily limit</span><b>{usd(state.settings.dailySpendLimit)}</b><span>Max unknown exposure</span><b>{usd(state.settings.maxUnknownExposure)}</b><span>Cycles per simulated day</span><b>{state.sim.cyclesPerDay}</b><span>Autopilot</span><b>{state.settings.autopilotEnabled ? `on · ${state.settings.autopilotIntervalSec}s` : 'off'}</b></div>
       </Panel>
       <Panel title="Your account" subtitle={`${user.email} · ${user.role}`}>
-        <div className="capital-body">{!user.apiKey && <><button className="btn" onClick={() => setModal({ kind: 'password' })}>Change password</button><TwoFactor user={user} busy={busy} act={act} setModal={setModal} /></>}</div>
+        <div className="capital-body">{!user.apiKey && <><button className="btn" onClick={() => setModal({ kind: 'password' })}>Change password</button><TwoFactor user={user} busy={busy} setModal={setModal} onChange={reload} /></>}</div>
       </Panel>
     </div>
+    {!user.apiKey && <Sessions busy={busy} act={act} setError={setError} />}
     {can(user, 'owner') && <>
       <Panel title="People" subtitle="Owners govern capital, policy and grants. Operators run and improve agents. Auditors verify. Viewers read." className="full-section" action={<button className="btn small" onClick={() => setModal({ kind: 'user', onDone: r => { setSecret(`${r.user.email} temporary password: ${r.temporaryPassword}`); reload(); } })}>Invite user</button>}>
         <div className="table-scroll"><table><thead><tr><th>NAME</th><th>EMAIL</th><th>ROLE</th><th>TWO-FACTOR</th><th>STATUS</th><th></th></tr></thead><tbody>
-          {users.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.id === user.id ? u.role : <select aria-label={`Role for ${u.email}`} value={u.role} disabled={busy} onChange={async e => { if (await act(`users/${u.id}`, { role: e.target.value }, 'Role updated.', { method: 'PATCH' })) reload(); }}>{['viewer', 'auditor', 'operator', 'owner'].map(r => <option key={r}>{r}</option>)}</select>}</td><td>{u.twoFactor ? 'on' : <span className="muted">off</span>}</td><td>{u.disabled ? 'disabled' : 'active'}</td><td>{u.id !== user.id && <button className="btn small ghost" disabled={busy} onClick={async () => { if (await act(`users/${u.id}`, { disabled: !u.disabled }, u.disabled ? 'User enabled.' : 'User disabled.', { method: 'PATCH' })) reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</button>}</td></tr>)}
+          {users.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.id === user.id ? u.role : <select aria-label={`Role for ${u.email}`} value={u.role} disabled={busy} onChange={async e => { if (await act(`users/${u.id}`, { role: e.target.value }, 'Role updated.', { method: 'PATCH' })) reload(); }}>{['viewer', 'auditor', 'operator', 'owner'].map(r => <option key={r}>{r}</option>)}</select>}</td><td>{u.twoFactor ? 'on' : <span className="muted">off</span>}</td><td>{u.disabled ? 'disabled' : 'active'}</td><td>{u.id !== user.id && <div className="button-row tight">
+            <button className="btn small ghost" disabled={busy} onClick={async () => { if (await act(`users/${u.id}`, { disabled: !u.disabled }, u.disabled ? 'User enabled.' : 'User disabled.', { method: 'PATCH' })) reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</button>
+            <button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'reset-password', member: u, onDone: r => { setSecret(`${u.email} temporary password: ${r.temporaryPassword}`); reload(); } })}>Reset password</button>
+            {u.twoFactor && <button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'reset-2fa', member: u, onDone: reload })}>Reset two-factor</button>}
+          </div>}</td></tr>)}
         </tbody></table></div>
       </Panel>
       <Panel title="API keys" subtitle="For integrations and CI. Keys can be viewer, auditor or operator — never owner." action={<button className="btn small" onClick={() => setModal({ kind: 'apikey', onDone: r => { setSecret(r.key); reload(); } })}>Create key</button>}>
@@ -361,12 +366,18 @@ export function Settings(ctx) {
 }
 
 /** Two-factor sign-in with an authenticator app (time-based one-time codes). */
-function TwoFactor({ user, busy, act, setModal }) {
+function TwoFactor({ user, busy, setModal, onChange }) {
   const [on, setOn] = useState(Boolean(user.twoFactor)), [setup, setSetup] = useState(null), [code, setCode] = useState(''), [err, setErr] = useState('');
+  const [codes, setCodes] = useState(null), [left, setLeft] = useState(user.recoveryCodesLeft ?? 0);
   async function start() { setErr(''); try { setSetup(await api('auth/2fa/setup', { method: 'POST', body: {} })); } catch (e) { setErr(e.message); } }
-  async function enable(e) { e.preventDefault(); setErr(''); try { await api('auth/2fa/enable', { method: 'POST', body: { code } }); setOn(true); setSetup(null); setCode(''); } catch (x) { setErr(x.message); } }
+  async function enable(e) { e.preventDefault(); setErr(''); try { const r = await api('auth/2fa/enable', { method: 'POST', body: { code } }); setOn(true); setSetup(null); setCode(''); setCodes(r.recoveryCodes); setLeft(r.recoveryCodes.length); onChange?.(); } catch (x) { setErr(x.message); } }
   if (on) return <div className="twofactor"><p className="policy-copy"><ShieldCheck size={13} /> <strong>Two-factor sign-in is on.</strong> Sign-in asks for a code from your authenticator app.</p>
-    <button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'twofactor-off', onDone: () => setOn(false) })}>Turn off two-factor</button></div>;
+    {codes ? <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />
+      : <p className="policy-copy">{left ? `${left} recovery code${left === 1 ? '' : 's'} left. Each signs you in once if you lose your phone.` : <strong>No recovery codes left. Create a new set so you cannot be locked out.</strong>}</p>}
+    <div className="button-row tight">
+      <button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'recovery-codes', onDone: r => { setCodes(r.recoveryCodes); setLeft(r.recoveryCodes.length); } })}>New recovery codes</button>
+      <button className="btn small ghost" disabled={busy} onClick={() => setModal({ kind: 'twofactor-off', onDone: () => { setOn(false); setLeft(0); onChange?.(); } })}>Turn off two-factor</button>
+    </div></div>;
   if (!setup) return <div className="twofactor"><p className="policy-copy">Two-factor sign-in is off. Owners should turn it on before the workspace handles real money.</p>{err && <div className="error" role="alert">{err}</div>}<button className="btn small" disabled={busy} onClick={start}>Turn on two-factor sign-in</button></div>;
   return <form className="twofactor" onSubmit={enable} aria-label="Two-factor setup">
     <p className="policy-copy">Add this key to an authenticator app (Google Authenticator, 1Password, Authy and similar), then enter the 6-digit code it shows.</p>
@@ -378,8 +389,40 @@ function TwoFactor({ user, busy, act, setModal }) {
   </form>;
 }
 
+/** Recovery codes are shown once. Each signs in once in place of an authenticator code. */
+function RecoveryCodes({ codes, onDone }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() { try { await navigator.clipboard.writeText(codes.join('\n')); setCopied(true); } catch { setCopied(false); } }
+  return <div className="recovery" role="region" aria-label="Recovery codes">
+    <p className="policy-copy"><strong>Save these recovery codes now. They are shown once.</strong> Each one signs you in once if you lose your authenticator app. Keep them somewhere other than your phone.</p>
+    <ol className="recovery-codes">{codes.map(c => <li key={c}><code>{c}</code></li>)}</ol>
+    <div className="button-row tight"><button className="btn small" type="button" onClick={copy}>{copied ? 'Copied' : 'Copy codes'}</button><button className="btn small primary" type="button" onClick={onDone}>I saved them</button></div>
+  </div>;
+}
+
+/** The person's own sign-ins, with a way to end the ones they do not recognise. */
+function Sessions({ busy, act, setError }) {
+  const [sessions, setSessions] = useState([]);
+  const reload = () => api('auth/sessions').then(r => setSessions(r.sessions)).catch(e => setError(e.message));
+  useEffect(reload, []);
+  const others = sessions.filter(s => !s.current).length;
+  return <Panel title="Where you're signed in" subtitle="Sessions last 12 hours. End any you do not recognise, then change your password." className="full-section"
+    action={others > 0 && <button className="btn small" disabled={busy} onClick={async () => { if (await act('auth/sessions/end-others', {}, 'Other sessions signed out.', { keepState: true })) reload(); }}>Sign out other sessions</button>}>
+    <div className="table-scroll"><table aria-label="Your sessions"><thead><tr><th>DEVICE</th><th>ADDRESS</th><th>SIGNED IN</th><th>LAST ACTIVE</th><th></th></tr></thead><tbody>
+      {sessions.map(s => <tr key={s.id}><td className="wrap">{describeAgent(s.userAgent)}{s.current && <> <Badge kind="approved">this device</Badge></>}</td><td>{s.ip || '—'}</td><td>{time(s.createdAt)}</td><td>{s.lastSeenAt ? time(s.lastSeenAt) : '—'}</td>
+        <td>{!s.current && <button className="btn small ghost" disabled={busy} onClick={async () => { if (await act(`auth/sessions/${s.id}/end`, {}, 'Session signed out.', { keepState: true })) reload(); }}>Sign out</button>}</td></tr>)}
+    </tbody></table>{!sessions.length && <Empty>No active sessions.</Empty>}</div>
+  </Panel>;
+}
+function describeAgent(ua) {
+  if (!ua) return 'Unknown device';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : null;
+  const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : null;
+  return browser || os ? [browser, os].filter(Boolean).join(' on ') : ua.slice(0, 60);
+}
+
 // ---------------------------------------------------------------- modals
-export function renderModal(modal, { state, modalProps, submitModal, act, setModal, notify }) {
+export function renderModal(modal, { state, modalProps, submitModal, act, setModal }) {
   const a = modal.agent;
   const close = () => setModal(null);
   switch (modal.kind) {
@@ -407,6 +450,9 @@ export function renderModal(modal, { state, modalProps, submitModal, act, setMod
     case 'user': return <FormModal {...modalProps} title="Invite user" description="Creates an account with a one-time temporary password you share securely." submitLabel="Create user" fields={[{ name: 'email', label: 'Email', type: 'email' }, { name: 'name', label: 'Name', required: false }, { name: 'role', label: 'Role', type: 'select', defaultValue: 'operator', options: ['viewer', 'auditor', 'operator', 'owner'] }]} onSubmit={async b => { const r = await act('users', b, 'User created.', { keepState: true }); if (r) { close(); modal.onDone(r); } }} />;
     case 'apikey': return <FormModal {...modalProps} title="Create API key" description="Use as 'Authorization: Bearer <key>'. The full key is shown once." submitLabel="Create key" fields={[{ name: 'name', label: 'Name', maxLength: 60, placeholder: 'e.g. ci-pipeline' }, { name: 'role', label: 'Role', type: 'select', defaultValue: 'operator', options: ['viewer', 'auditor', 'operator'] }]} onSubmit={async b => { const r = await act('api-keys', b, 'API key created.', { keepState: true }); if (r) { close(); modal.onDone(r); } }} />;
     case 'twofactor-off': return <FormModal {...modalProps} title="Turn off two-factor sign-in" description="Sign-in will need only your password. Confirm with your password and a current code." submitLabel="Turn off" fields={[{ name: 'password', label: 'Current password', type: 'password', autoComplete: 'current-password' }, { name: 'code', label: 'Code from your authenticator app', autoComplete: 'one-time-code' }]} onSubmit={async b => { if (await act('auth/2fa/disable', b, 'Two-factor sign-in turned off.', { keepState: true })) { close(); modal.onDone(); } }} />;
+    case 'recovery-codes': return <FormModal {...modalProps} title="New recovery codes" description="Creates ten new codes and stops the old ones working. Confirm with your password." submitLabel="Create codes" fields={[{ name: 'password', label: 'Current password', type: 'password', autoComplete: 'current-password' }]} onSubmit={async b => { const r = await act('auth/2fa/recovery-codes', b, 'New recovery codes created.', { keepState: true }); if (r) { close(); modal.onDone(r); } }} />;
+    case 'reset-password': return <FormModal {...modalProps} title={`Reset password for ${modal.member.email}`} description="Issues a temporary password you share securely, and signs them out everywhere. Their old password stops working. This is recorded in the audit trail." submitLabel="Reset password" fields={[]} onSubmit={async () => { const r = await act(`users/${modal.member.id}/reset-password`, {}, 'Temporary password issued.', { keepState: true }); if (r) { close(); modal.onDone(r); } }} />;
+    case 'reset-2fa': return <FormModal {...modalProps} title={`Reset two-factor for ${modal.member.email}`} description="Use this only when they have lost their authenticator app and their recovery codes. It removes two-factor sign-in and signs them out everywhere; they should turn it on again straight away. This is recorded in the audit trail." submitLabel="Reset two-factor" fields={[]} onSubmit={async () => { if (await act(`users/${modal.member.id}/reset-2fa`, {}, 'Two-factor sign-in removed.', { keepState: true })) { close(); modal.onDone(); } }} />;
     case 'password': return <FormModal {...modalProps} title="Change password" description="All your sessions end after a password change." submitLabel="Change password" fields={[{ name: 'current', label: 'Current password', type: 'password', autoComplete: 'current-password' }, { name: 'next', label: 'New password (10+ characters)', type: 'password', autoComplete: 'new-password' }]} onSubmit={async b => { if (await act('auth/password', b, 'Password changed. Sign in again.', { keepState: true })) window.location.reload(); }} />;
     default: return null;
   }

@@ -258,6 +258,21 @@ export function createRuntime({ store, adapter = createSimMarketAdapter(), simWr
 
   return {
     adapter, stats, runCycle, runJob, reconcile, recover, issueRetainers, flushOutbox, flushSoon, liveResearchConfigured: Boolean(liveWriter),
+    /**
+     * Sends an account email (a password reset link) to a person, not a customer. This is a platform
+     * function, not an agent action: it moves no money, is recorded in the audit chain by the store,
+     * and is only offered when a real email service is configured. Never retried automatically.
+     */
+    async accountEmail(message) {
+      if (!mailer.live) return { outcome: 'skipped' };
+      let timeout;
+      try {
+        return await Promise.race([mailer.send(message), new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('mailer timeout')), mailer.timeoutMs || 5000); })]);
+      } catch (error) {
+        log('warn', 'account_mail_error', { error: error.message });
+        return { outcome: 'unknown' };
+      } finally { clearTimeout(timeout); }
+    },
     mail: { adapter: mailer.name, live: Boolean(mailer.live), host: mailer.host || null, publicUrl: publicUrl || null },
     syncAlerts, checkpoint, publishCheckpoints,
     alerting: { configured: Boolean(alertSink), host: alertSink?.host || null, signed: Boolean(alertSink?.signed) },

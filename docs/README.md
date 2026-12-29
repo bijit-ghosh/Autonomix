@@ -9,7 +9,7 @@ Start with the row that matches what you want to do.
 | Understand the money rules | [Economic mechanics](ECONOMIC_MECHANICS.md) · [Progressive autonomy](PROGRESSIVE_AUTONOMY.md) · [Benchmarks](BENCHMARKS.md) |
 | Run the research pilot | [Research pilot](PILOT_RESEARCH_REPORTS.md) · [Payments](PAYMENTS.md) · [Customer email](CUSTOMER_EMAIL.md) |
 | Deploy and operate it | [Deployment](DEPLOYMENT.md) · [Alerts and checkpoints](ALERTS_AND_CHECKPOINTS.md) · [Troubleshooting](TROUBLESHOOTING.md) |
-| Integrate with it | [HTTP API](API.md) · [Ports](../ports/README.md) |
+| Integrate with it | [HTTP API](API.md) · [OpenAPI 3.1 spec](openapi.json) · [Ports](../ports/README.md) |
 | Judge how ready it is | [Maturity](MATURITY.md) · [Launch readiness](LAUNCH_READINESS.md) · [Validation](VALIDATION.md) · [Threat model](THREAT_MODEL.md) |
 | Plan what comes next | [Roadmap](ROADMAP.md) · [Capability plan](CAPABILITY_PLAN.md) · [Product quadrants](PRODUCT_QUADRANTS.md) |
 | Contribute | [Contributing](../CONTRIBUTING.md) · [Agent and contributor rules](../AGENTS.md) · [Changelog](../CHANGELOG.md) |
